@@ -1256,6 +1256,7 @@ bool Ep128EmuConfigInstallerGUI::unpackROMFiles(const std::string& romDir,
     InternetSetOptionW(internet, INTERNET_OPTION_RECEIVE_TIMEOUT,
                        (LPVOID) &readTimeout, sizeof(readTimeout));
     bool success = false;
+    DWORD lastError[2] = {0, 0}, lastHTTP[2] = {0, 0};
     for (int attempt = 0; attempt < 2 && !success; ++attempt) {
       HINTERNET request = (HINTERNET) 0;
       const char *url = (attempt == 0 ? MAKECFG_ROM_URL_1 : MAKECFG_ROM_URL_2);
@@ -1270,16 +1271,20 @@ bool Ep128EmuConfigInstallerGUI::unpackROMFiles(const std::string& romDir,
                  INTERNET_FLAG_SECURE | INTERNET_FLAG_RELOAD |
                  INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI |
                  INTERNET_FLAG_NO_AUTO_REDIRECT, 0);
-      if (!request) continue;
+      if (!request) { lastError[attempt] = GetLastError(); continue; }
       DWORD httpCode = 0, bytes = sizeof(httpCode);
-      bool ok = (HttpQueryInfoW(request,
+      const bool queried = HttpQueryInfoW(request,
                  HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
-                 &httpCode, &bytes, (DWORD *) 0) != FALSE && httpCode == 200);
+                 &httpCode, &bytes, (DWORD *) 0) != FALSE;
+      if (!queried) lastError[attempt] = GetLastError();
+      lastHTTP[attempt] = httpCode;
+      bool ok = queried && httpCode == 200;
       inBuf.clear();
       while (ok) {
         unsigned char chunk[16384];
         DWORD count = 0;
         if (!InternetReadFile(request, chunk, sizeof(chunk), &count)) {
+          lastError[attempt] = GetLastError();
           ok = false;
           break;
         }
@@ -1302,8 +1307,17 @@ bool Ep128EmuConfigInstallerGUI::unpackROMFiles(const std::string& romDir,
         errorMessage("Primary HTTPS ROM source unavailable; trying backup");
     }
     InternetCloseHandle(internet);
-    if (!success)
-      throw Ep128Emu::Exception("Unable to download the ROM package via HTTPS");
+    if (!success) {
+      char detail[256];
+      std::snprintf(detail, sizeof(detail),
+          "Unable to download ROM package via HTTPS. Primary: WinINet %lu, HTTP %lu; backup: WinINet %lu, HTTP %lu.%s",
+          (unsigned long) lastError[0], (unsigned long) lastHTTP[0],
+          (unsigned long) lastError[1], (unsigned long) lastHTTP[1],
+          (lastError[0] == ERROR_INTERNET_NAME_NOT_RESOLVED ||
+           lastError[1] == ERROR_INTERNET_NAME_NOT_RESOLVED)
+              ? " DNS name resolution failed." : "");
+      throw Ep128Emu::Exception(detail);
+    }
   }
 #endif
   else {

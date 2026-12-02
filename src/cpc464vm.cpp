@@ -1246,6 +1246,8 @@ namespace CPC464 {
     vmStatus_.tapeSampleRate = getTapeSampleRate();
     vmStatus_.tapeSampleSize = getTapeSampleSize();
     vmStatus_.floppyDriveLEDState = floppyDrive->getLEDState(0x0C);
+    vmStatus_.videoCaptureDurationSeconds =
+        (videoCapture ? videoCapture->getRecordedDurationSeconds() : 0.0);
     vmStatus_.isPlayingDemo = isPlayingDemo;
     if (demoFile != (Ep128Emu::File *) 0 && !isRecordingDemo)
       stopDemoRecording(true);

@@ -436,8 +436,8 @@ namespace Ep128Emu {
                                      bool nativeSDDWritable_,
                                      bool writableTRDCopy_)
   {
-    // Native SDD mode cannot be selected by ordinary EP/TVC/TRD drives.
-    // Restrict this initial SpeccyDOS trial to the accepted 640 KiB layout.
+    // Native SDD mode is not selected by ordinary EP/TVC/TRD drives.
+
     if (writableTRDCopy_ &&
         (sideMajorSDDReadOnly_ || nativeSDDWritable_ ||
          !((nTracks_ == 80 && nSides_ == 2) ||

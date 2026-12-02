@@ -37,6 +37,9 @@
 #endif
 
 #include <errno.h>
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+#  include <cstdlib>
+#endif
 #include <sys/types.h>
 #include <sys/stat.h>
 
@@ -306,9 +309,54 @@ namespace Ep128Emu {
     startTime = getRealTime_() - offs;
   }
 
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+  bool winPacingEnabled()
+  {
+    static const char *legacy = std::getenv("EP128EMU_LEGACY_PACING");
+    static const bool enabled = !(legacy && legacy[0] == '1' && !legacy[1]);
+    return enabled;
+  }
+  namespace {
+
+
+    struct HostWaitTimer {
+      HANDLE handle;
+      HostWaitTimer() : handle(NULL) {
+        typedef HANDLE (WINAPI *CreateTimerFn)(LPSECURITY_ATTRIBUTES,
+                                               LPCWSTR, DWORD, DWORD);
+        HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+        CreateTimerFn createTimer = kernel ? reinterpret_cast<CreateTimerFn>(
+            GetProcAddress(kernel, "CreateWaitableTimerExW")) : NULL;
+        if (createTimer)
+          handle = createTimer(NULL, NULL, 0x00000002UL,
+                               TIMER_MODIFY_STATE | SYNCHRONIZE);
+        if (!handle) handle = CreateWaitableTimerW(NULL, FALSE, NULL);
+      }
+      ~HostWaitTimer() { if (handle) CloseHandle(handle); }
+    };
+  }
+#endif
+
   void Timer::wait(double t)
   {
 #ifdef WIN32
+#  if defined(EP128EMU_WINPACING)
+    if (winPacingEnabled()) {
+      if (!(t > 0.0)) { Sleep(0); return; }
+      // Clamp to a finite DWORD millisecond wait, not INFINITE.
+      if (t > 4294967.294) t = 4294967.294;
+      static thread_local HostWaitTimer timer;
+      LARGE_INTEGER due;
+      due.QuadPart = -LONGLONG(t * 10000000.0 + 0.5);
+      if (!due.QuadPart) due.QuadPart = -1;
+      if (timer.handle && SetWaitableTimer(timer.handle, &due, 0, NULL,
+                                          NULL, FALSE) &&
+          WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0)
+        return;
+      Sleep(DWORD(t * 1000.0 + 0.999));
+      return;
+    }
+#  endif
     Sleep((unsigned int) (t * 1000.0 + 0.5));
 #else
     usleep((unsigned int) (t * 1000000.0 + 0.5));

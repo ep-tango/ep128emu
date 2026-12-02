@@ -14,12 +14,35 @@ class Ep128ImgConvGUI {open
   }
   decl {friend class Ep128ImgConvGUI_Nick;} {public
   }
+  decl {friend class Ep128ImgConvGUI_Test;} {public
+  }
   decl {Ep128ImgConvGUI_Display *display;} {}
   decl {Ep128::Memory *videoMemory;} {}
   decl {Ep128ImgConvGUI_Nick *nick;} {}
   decl {Ep128ImgConv::ImageConvConfig& config;} {}
   decl {Fl_Window *emulatorWindow;} {}
   decl {unsigned char *imageFileData;} {}
+  decl {int imageFileWidth;} {}
+  decl {int imageFileHeight;} {}
+  decl {void layoutMainWindow();} {}
+  decl {bool canSaveImage() const;} {}
+  decl {void updateSaveButtons();} {}
+  decl {std::vector<unsigned char> convertedPreviewData;} {}
+  decl {bool fullImagePreview;} {}
+  decl {bool memoryPixelAspect;} {}
+  decl {int previewZoom;} {}
+  decl {bool crtEnabled;} {}
+  decl {double crtLineStrength;} {}
+  decl {double crtChroma;} {}
+  decl {double crtSoftness;} {}
+  decl {double crtGamma;} {}
+  decl {double crtInterlaceOffset;} {}
+  decl {bool useCRTPreview() const;} {}
+  decl {void updateCRTControls();} {}
+  decl {void setPreviewZoom(int level);} {}
+  decl {void resetPreviewView();} {}
+  decl {bool useBitmapPreview() const;} {}
+  decl {void updateConvertedPreview();} {}
   decl {std::string imageFileName;} {}
   decl {bool busyFlag;} {}
   decl {bool stopFlag;} {}
@@ -52,7 +75,7 @@ class Ep128ImgConvGUI {open
   decl {void openImageFile();} {public
   }
   decl {void updateImageDisplay();} {}
-  decl {void saveImageFile();} {public
+  decl {void saveImageFile(bool savePNG = false);} {public
   }
   decl {void setBusyFlag(bool newState);} {public
   }
@@ -82,8 +105,8 @@ class Ep128ImgConvGUI {open
     o->hide();
   }
 }} open
-      xywh {186 188 880 615} type Single color 48
-      code0 {o->add(emulatorWindow);} size_range {780 615 880 615} visible
+      xywh {186 188 960 649} type Single color 48
+      code0 {o->add(emulatorWindow);} code1 {o->resizable(o);} size_range {950 200 0 0} visible
     } {
       Fl_Button openImageButton {
         label {Open image}
@@ -99,29 +122,69 @@ class Ep128ImgConvGUI {open
   if (!busyFlag)
     saveImageFile();
 }}
-        tooltip {Save converted image} xywh {115 5 100 25} selection_color 50
+        tooltip {Save converted image} xywh {115 5 100 25} selection_color 50 deactivate
       }
-      Fl_Button {} {
+      Fl_Button savePNGButton {
+        label {Save PNG}
+        callback {{
+  if (!busyFlag)
+    saveImageFile(true);
+}}
+        tooltip {Save converted Enterprise pixels as indexed PNG with exact EP colours} xywh {225 5 90 25} selection_color 50 deactivate
+      }
+      Fl_Button optionsButton {
         label Options
         callback {{
   if (!configWindow->shown())
     updateConfigWindow();
   configWindow->show();
 }}
-        xywh {240 5 80 25} selection_color 50
+        xywh {340 5 80 25} selection_color 50
       }
-      Fl_Check_Button {} {
+      Fl_Check_Button previewButton {
         label Preview
         callback {{
   previewEnabled = (o->value() != 0);
+  resetPreviewView();
   emulatorWindow->redraw();
   if (previewEnabled && !busyFlag)
     applyConfigurationChanges();
 }}
-        xywh {340 5 80 25} box FLAT_BOX down_box DOWN_BOX color 48
+        tooltip {Converted preview; large images are shown in full without cropping} xywh {440 5 80 25} box FLAT_BOX down_box DOWN_BOX color 48
+      }
+      Fl_Button aspectButton {
+        label Display
+        callback {{
+  memoryPixelAspect = (o->value() != 0);
+  resetPreviewView();
+  o->label(memoryPixelAspect ? "Memory" : "Display");
+  layoutMainWindow();
+  emulatorWindow->redraw();
+}}
+        tooltip {Click to switch: Memory = square stored pixels; Display = NICK screen aspect. Preview only; saved pixels are unchanged.} xywh {530 5 80 25} selection_color 50
+        code0 {o->type(FL_TOGGLE_BUTTON);}
+      }
+      Fl_Choice zoomValuator {
+        callback {{
+  setPreviewZoom(o->value());
+}}
+        tooltip {Zoom: Fit keeps the complete image visible; 100-400% use native size. Mouse wheel keeps the image point under the pointer; the selector preserves scroll offsets. Drag with the left button to pan.} xywh {620 5 90 25} down_box BORDER_BOX textsize 12
+        code0 {o->add("Fit|100%|150%|200%|300%|400%");}
+        code1 {o->value(0);}
+      } {}
+      Fl_Check_Button crtButton {
+        label CRT
+        callback {{
+  crtEnabled = (o->value() != 0);
+  emulatorWindow->redraw();
+}}
+        tooltip {CRT preview in Display mode only: scanlines, PAL colour bandwidth and display-synchronized interlaced fields. Export is unchanged.} xywh {720 5 55 25} color 48
+      }
+      Fl_Output statusDisplay {
+        tooltip {Conversion result and palette; select text and press Ctrl+C to copy} xywh {4 620 872 25} textsize 12
       }
       Fl_Progress progressDisplay {
-        xywh {435 5 280 25} selection_color 15
+        xywh {4 615 872 5} box FLAT_BOX color 39 selection_color 15
         code0 {o->minimum(0.0f);}
         code1 {o->maximum(100.0f);}
         code2 {o->value(0.0f);}
@@ -134,7 +197,7 @@ class Ep128ImgConvGUI {open
 }}
         xywh {720 5 60 25} selection_color 50 deactivate
       }
-      Fl_Button {} {
+      Fl_Button aboutButton {
         label About
         callback {{
   aboutWindow->show();
@@ -194,7 +257,7 @@ class Ep128ImgConvGUI {open
     errorMessage(e.what());
   }
 }}
-              tooltip {Width in characters (negative to calculate from the height and aspect ratio)} xywh {225 85 60 25} when 4 minimum -255 maximum 255 step 1 value 40
+              tooltip {Width in NICK units (16 colours: 4 pixels/unit); negative = automatic} xywh {225 85 60 25} when 4 minimum -255 maximum 255 step 1 value 40
             }
             Fl_Value_Input imageHeightValuator {
               label H
@@ -207,7 +270,7 @@ class Ep128ImgConvGUI {open
     errorMessage(e.what());
   }
 }}
-              tooltip {Height in pixels per field (negative to calculate from the width and aspect ratio)} xywh {335 85 60 25} when 4 minimum -16384 maximum 16384 step 1 value 240
+              tooltip {Total rows for non-interlaced images; rows/field for interlace; negative = automatic} xywh {335 85 60 25} when 4 minimum -16384 maximum 16384 step 1 value 240
             }
             Fl_Box {} {
               label {Scale and offset}
@@ -356,8 +419,8 @@ class Ep128ImgConvGUI {open
   }
   updateConfigWindow();
 }} open
-              xywh {225 225 170 25} down_box BORDER_BOX
-              code0 {o->add("Fixed palette|Separate for each line");}
+              tooltip {Whole image includes every output row, including off-screen scroll data} xywh {225 225 280 25} down_box BORDER_BOX
+              code0 {o->add("One palette for whole image|Separate for each line");}
             } {}
             Fl_Box {} {
               label Dither
@@ -740,6 +803,79 @@ class Ep128ImgConvGUI {open
             }
           }
         }
+        Fl_Group crtOptionsGroup {
+          label CRT
+          xywh {10 35 580 370} box THIN_UP_BOX
+        } {
+          Fl_Box {} {
+            label {Preview only: enable Preview, Display and CRT in the main window.}
+            xywh {25 50 550 30} align 20
+          }
+          Fl_Value_Slider crtLineStrengthValuator {
+            label {Scanline strength}
+            callback {{
+  crtLineStrength = o->value();
+  emulatorWindow->redraw();
+}}
+            tooltip {Beam contrast; low-resolution views average scanlines to avoid aliasing.} xywh {225 95 340 25} minimum 0 maximum 1 step 0.01 value 0.22 align 4
+            code0 {o->type(FL_HOR_NICE_SLIDER);}
+          }
+          Fl_Value_Slider crtChromaValuator {
+            label {PAL colour smear}
+            callback {{
+  crtChroma = o->value();
+  emulatorWindow->redraw();
+}}
+            tooltip {Horizontal chroma bandwidth; 0 disables colour smear.} xywh {225 135 340 25} minimum 0 maximum 2 step 0.01 value 1 align 4
+            code0 {o->type(FL_HOR_NICE_SLIDER);}
+          }
+          Fl_Value_Slider crtSoftnessValuator {
+            label {Image softness}
+            callback {{
+  crtSoftness = o->value();
+  emulatorWindow->redraw();
+}}
+            tooltip {Beam reconstruction softness; follows display pixels and zoom.} xywh {225 175 340 25} minimum 0 maximum 1 step 0.01 value 0.5 align 4
+            code0 {o->type(FL_HOR_NICE_SLIDER);}
+          }
+          Fl_Value_Slider crtGammaValuator {
+            label {Display gamma}
+            callback {{
+  crtGamma = o->value();
+  emulatorWindow->redraw();
+}}
+            tooltip {Preview gamma only; independent of conversion gamma.} xywh {225 215 340 25} minimum 0.5 maximum 2.5 step 0.01 value 1 align 4
+            code0 {o->type(FL_HOR_NICE_SLIDER);}
+          }
+          Fl_Value_Slider crtInterlaceOffsetValuator {
+            label {Interlace offset}
+            callback {{
+  crtInterlaceOffset = o->value();
+  emulatorWindow->redraw();
+}}
+            tooltip {Field separation in scanlines: 0 = coincident beam positions; 0.5 = normal half-line interlace. Preview only.} xywh {225 255 340 25} minimum 0 maximum 0.5 step 0.01 value 0.25 align 4
+            code0 {o->type(FL_HOR_NICE_SLIDER);}
+          }
+          Fl_Box {} {
+            label {Interlace: alternating even/odd field data, 50 fields/s.
+CRT off: Display blends field pairs 50/50; Memory keeps stored rows.
+Settings are saved with the GUI, not in conversion CFG files.}
+            xywh {25 300 550 55} align 20
+          }
+          Fl_Button {} {
+            label {Reset CRT}
+            callback {{
+  crtLineStrength = 0.22;
+  crtChroma = 1.0;
+  crtSoftness = 0.5;
+  crtGamma = 1.0;
+  crtInterlaceOffset = 0.25;
+  updateCRTControls();
+  emulatorWindow->redraw();
+}}
+            xywh {455 365 110 25}
+          }
+        }
       }
       Fl_Button {} {
         label Load
@@ -890,6 +1026,8 @@ class Ep128ImgConvGUI {open
       break;
     outputFormatValuator->add(s);
   }
+  updateCRTControls();
+  layoutMainWindow();
 }} {}
   }
   Function {~Ep128ImgConvGUI()} {open

@@ -66,8 +66,8 @@ public:
     return true; // programmatic selection must never call parent callback
   }
   static int byteOffset(int n) { return n >= 0 && n < 16 ? n : -1; }
-  Fl_Button *leftButton() const { return left_; }   // native callback QA
-  Fl_Button *rightButton() const { return right_; } // native callback QA
+  Fl_Button *leftButton() const { return left_; }
+  Fl_Button *rightButton() const { return right_; }
   const char *displayText() const { return readout_->label(); }
   int arrowWidth() const { return left_->w(); }
 };

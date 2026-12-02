@@ -18,6 +18,7 @@
 // Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 #include "gui.hpp"
+#include "video_capture_tempfile.hpp"
 #include "build_identity.hpp"
 #include "diagnostic_logging.hpp"
 #include "titlebar_fields.hpp"
@@ -27,14 +28,15 @@
 #include "archive_standard128_roms.hpp"
 #ifdef __linux__
 # include "enterprise_autorun_cadence.hpp"
-# include "rom_archive_catalog.hpp" // C15: same missing-ROM validation as Win/Mac
+# include "rom_archive_catalog.hpp"
 #endif
 #ifdef WIN32
 # include "win_native_drop.hpp"
 # include "win_archive_extract.hpp"
 # include "legacy_alt_shortcut_state.hpp"
+# include "file_dialog_filter.hpp"
 # include "enterprise_autorun_cadence.hpp"
-# include <mmsystem.h>  // winmm PlaySoundW for accepted EF04B relay WAV
+# include <mmsystem.h>
 # include <FL/platform.H>  // FLTK 1.4 native Win32 MSG, via supported header
 #endif
 #ifdef WIN32
@@ -44,6 +46,7 @@
 # include "rom_archive_catalog.hpp"
 #endif
 #include <FL/fl_ask.H>
+#include <FL/filename.H>
 #include <FL/Fl_Button.H>
 #include <FL/Fl_Box.H>
 #ifdef ENABLE_A02_2DFX
@@ -55,6 +58,7 @@
 #include <FL/Fl_Hold_Browser.H>
 #include <FL/Fl_Window.H>
 #include "guicolor.hpp"
+#include "rewind_status_text.hpp"
 #include "ep128vm.hpp"
 #include "zx128vm.hpp"
 #include "betadisk.hpp"
@@ -94,8 +98,8 @@ extern char **environ;
 # include <unistd.h>
 #endif
 
-// FLUID omits conditional compilation directives inside embedded .fl code.
-// C15: Keep Spectrum controller/drive shutdown lifecycle on all GUI hosts.
+
+
 void ep128emuShutdownBetaPre(Ep128EmuGUI& gui)
 {
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
@@ -132,9 +136,9 @@ void ep128emuShutdownBetaPost(Ep128EmuGUI& gui)
 
 #ifdef WIN32
 #  include "win32_alt_firstpress.hpp"
-// Diagnostics are opt-in; never record ordinary typed input or user filenames.
-// FLTK/Win32 event and callback path is the missing evidence for Parallels
-// every-second left Alt+T/U. The log stays in the Windows TEMP directory.
+// Diagnostics are opt-in and must never record ordinary typed input or filenames.
+
+
 static void ep128emuWindowsGuiTrace(const char *stage, int eventCode,
                                     int keyCode, int modifiers)
 {
@@ -165,10 +169,10 @@ static void ep128emuWindowsGuiTrace(const char *stage, int eventCode,
   std::fclose(f);
 }
 
-// The accepted 0.25 Win64 Alt+U/T fix recovered the FIRST WM_SYSKEYDOWN:
-// Windows supplied the correct native VK but FLTK reported FL_Alt_L.
-// Apply the same narrow misdecode guard to all letters, digits and
-// layout-derived comma/period. Never remap actual Alt or AltGr events.
+
+
+
+
 static int ep128emuWindowsRecoverFirstAltKey(int eventCode, int keyCode)
 {
   if (eventCode != FL_KEYDOWN && eventCode != FL_SHORTCUT)
@@ -401,9 +405,9 @@ static bool ep128emuReadableFile(const std::string& fileName)
   return true;
 }
 
-// T084B/T084C temporary Standard128K is independent from the last GUI ROM
-// browse location. Resolve a COMPLETE ROM set from installed/configured roots;
-// both availability and apply must use this identical owner selection.
+// Resolve a complete Standard 128K ROM set from configured roots.
+// Availability and application must use the same selection.
+
 static bool ep128emuFindArchiveStandard128KROMs(
     const std::string& guiROMDirectory,
     const Ep128Emu::EmulatorConfiguration& cfg,
@@ -712,12 +716,12 @@ extern char **environ;
 #endif
 
 #ifdef WIN32
-// macOS T081K (58adb44) activates the emulator after a file drop.
-// On Windows OLE DragDrop returns without activating the target window.
-// Only call this from the deferred, user-initiated drop callback, after the
-// OLE drop operation is complete: never from DragEnter/DragOver or the
-// emulator's normal update loop. Bringing the window to the top of the Z
-// order also preserves visibility if Windows foreground activation is denied.
+// Activate the target only after a user-initiated OLE drop has completed.
+// Never activate during DragEnter/DragOver or the normal update loop.
+
+
+
+
 static void ep128emuActivateWindowsDroppedFileWindow(
     Fl_Window *topLevelWindow, Fl_Window *displayWindow)
 {
@@ -777,10 +781,10 @@ static std::wstring ep128emuFFQuote(const std::wstring& s)
 #endif
 
 #ifdef WIN32
-// Host-native counterpart of accepted macOS EF04B NSSound. Resolve the
-// bundled 48-kHz stereo WAV beside ep128emu.exe, never via process CWD (which
-// may be Program Files, FileIO override, or a Parallels shared directory).
-// SND_NOSTOP prevents overlapped/retriggered clicks just like Cocoa isPlaying.
+// Resolve the bundled relay WAV beside the executable, not process CWD.
+// SND_NOSTOP prevents overlapped clicks.
+
+
 static bool ep128emuPlayWindowsRelayClick()
 {
   wchar_t exePath[32768];
@@ -1061,7 +1065,7 @@ void Ep128EmuGUI::init_()
   printerOverflowReported = 0U;
   tapeMotorSpinUpDelayMs = 1000;
 #ifdef WIN32
-  largeMenuEnabled = false;   // Windows W06 baseline used Standard sizing.
+  largeMenuEnabled = false;
 #else
   largeMenuEnabled = true;
 #endif
@@ -1083,6 +1087,8 @@ void Ep128EmuGUI::init_()
   oldTapeReadOnlyFlag = false;
   oldTapePosition = -2L;
   functionKeyState = 0U;
+  for (int i = 0; i < 4; ++i)
+    functionKeyOwner[i] = 0;
   tapeButtonState = 0;
   oldTapeButtonState = -1;
   demoRecordFileName = "";
@@ -1136,6 +1142,7 @@ void Ep128EmuGUI::init_()
   diskImageDirectory = defaultDir_;
   romImageDirectory = defaultDir_;
   speccyDOSMountedSDDPath.clear();
+  c09GracefulMediaStop=false;
   betaDiskTemporaryDiskFile.clear();
   speccyDOSWriteProtect=false;
   betaDiskWriteProtect=false;
@@ -1177,6 +1184,18 @@ void Ep128EmuGUI::init_()
   guiConfig.createKey("gui.loadFileDirectory", loadFileDirectory);
   guiConfig.createKey("gui.tapeImageDirectory", tapeImageDirectory);
   guiConfig.createKey("gui.diskImageDirectory", diskImageDirectory);
+  // The original shared directory remains available for legacy configs and
+  // the independent IDE/SD pickers. Empty per-drive entries use a neutral
+  // profile folder, never a different controller's recent location.
+  for (unsigned int family = 0;
+       family < Ep128EmuDiskFolderHistory::FamilyCount; ++family) {
+    for (unsigned int drive = 0;
+         drive < Ep128EmuDiskFolderHistory::DrivesPerFamily; ++drive) {
+      guiConfig.createKey(Ep128EmuDiskFolderHistory::configKey(family, drive),
+                          diskImageFolderHistory.entry(family, drive));
+    }
+  }
+  c09RememberedMedia.bind(guiConfig);
   guiConfig.createKey("gui.romImageDirectory", romImageDirectory);
   guiConfig.createKey("gui.debuggerDirectory", debuggerDirectory);
   guiConfig.createKey("gui.screenshotDirectory", screenshotDirectory);
@@ -1239,8 +1258,8 @@ void Ep128EmuGUI::updateDisplay_windowTitle()
   else
     std::snprintf(speed, sizeof(speed), "%d%%", int(oldSpeedPercentage));
   const char *metric = (const char *) 0;
-#ifdef WIN32
-  // Reserve the metric slot even with HUD off so the expansion stays put.
+#if defined(WIN32) || defined(__linux__)
+  // Preserve the fixed machine/speed/expansion columns on both platforms.
   metric = runtimeHUDEnabled ? runtimeStatusText.c_str() : "";
 #endif
   const std::string versionLabel =
@@ -1296,8 +1315,8 @@ void Ep128EmuGUI::updateDisplay_windowMode()
     statusDisplayGroup->show();
     mainMenuBar->resize(0, 2, 380, getMenuBarHeight());
     mainMenuBar->show();
-    // C10: the existing A-D floppy activity panel is shared by Enterprise,
-    // Spectrum (SpeccyDOS/Beta Disk), CPC and TVC. Fullscreen still hides it.
+
+
     diskStatusDisplayGroup->resize(statusDisplayGroup->x() + 2,
                                    statusDisplayGroup->y(), 30, 30);
     diskStatusDisplayGroup->show();
@@ -1561,45 +1580,23 @@ void Ep128EmuGUI::applyPixelPerfectDisplayState(bool remapHighRes_)
 void Ep128EmuGUI::updateRuntimeStatusDisplay(
     const Ep128Emu::VMThread::VMThreadStatus& status)
 {
-  const char *blocked = (status.rewindUnavailableReason == 1U ? "REWIND OFF: IDE/SD" : (const char *) 0);
-#ifdef __APPLE__
-  char statusLabel[64];
-  if (status.isPaused && blocked && status.rewindTimelineLength <= 1U) {
-    std::snprintf(statusLabel, sizeof(statusLabel), "%s", blocked);
-  }
-  else if (status.isPaused) {
-    std::snprintf(statusLabel, sizeof(statusLabel),
-                  "FRAME %zu/%zu",
-                  status.rewindTimelinePosition, status.rewindTimelineLength);
-  }
-  else if (measuredFPS < 0.0) {
-    std::snprintf(statusLabel, sizeof(statusLabel), "FPS  --.-");
-  }
-  else {
-    std::snprintf(statusLabel, sizeof(statusLabel), "FPS %5.1f", measuredFPS);
-  }
+#if defined(__APPLE__)
+  char statusLabel[96];
+  Ep128EmuRewindStatus::format(
+      statusLabel, sizeof(statusLabel), status.isPaused,
+      status.rewindUnavailableReason, status.rewindTimelinePosition,
+      status.rewindTimelineLength, measuredFPS, false);
   ep128emuSetMacOSTitlebarStatus(
       mainWindow, statusLabel,
       runtimeHUDEnabled && ((displayMode & 1) == 0));
-#elif defined(WIN32)
-  // A native Windows title bar has no Cocoa titlebar accessory slot.
-  // Show the runtime HUD in the native caption without moving the
-  // emulator viewport or overlapping the tape and drive indicators.
-  char statusLabel[80];
-  if (status.isPaused && blocked && status.rewindTimelineLength <= 1U) {
-    std::snprintf(statusLabel, sizeof(statusLabel), "%s", blocked);
-  }
-  else if (status.isPaused) {
-    std::snprintf(statusLabel, sizeof(statusLabel),
-                  "[FRAME %zu/%zu]",
-                  status.rewindTimelinePosition, status.rewindTimelineLength);
-  }
-  else if (measuredFPS < 0.0) {
-    std::snprintf(statusLabel, sizeof(statusLabel), "[FPS --.-]");
-  }
-  else {
-    std::snprintf(statusLabel, sizeof(statusLabel), "[FPS %5.1f]", measuredFPS);
-  }
+#elif defined(WIN32) || defined(__linux__)
+  // The caption metric follows the same read-only VMThread status on Win
+  // and Linux. No unsynchronized GUI read of CPC/ZX media/controller state.
+  char statusLabel[128];
+  Ep128EmuRewindStatus::format(
+      statusLabel, sizeof(statusLabel), status.isPaused,
+      status.rewindUnavailableReason, status.rewindTimelinePosition,
+      status.rewindTimelineLength, measuredFPS, true);
   if (runtimeStatusText != statusLabel) {
     runtimeStatusText = statusLabel;
     updateDisplay_windowTitle();
@@ -1810,9 +1807,9 @@ void Ep128EmuGUI::syncRecordingStatusState()
     updateRecordingStatusDisplay();
 }
 
-// C10: one display renderer for the normal GUI loop and C09's modeless
-// nested FLTK pump. The latter must keep polling the live VM status while
-// the user leaves the drive window open (e.g. during guest LIST/CAT).
+
+
+
 static void c10RenderFloppyDriveLEDs(
     Fl_Box *driveALEDDisplay, Fl_Box *driveBLEDDisplay,
     Fl_Box *driveCLEDDisplay, Fl_Box *driveDLEDDisplay,
@@ -1858,8 +1855,9 @@ void Ep128EmuGUI::updateDisplay(double t)
     return;
   }
   if (browseFileWindowShowFlag | debugWindowShowFlag) {
-    if (browseFileWindowShowFlag) {
-      browseFileStatus = browseFileWindow->show();
+    // Native panels pump nested events; never enter show recursively.
+    if (browseFileWindowShowFlag && !nativePickerGate.showing()) {
+      browseFileStatus = showNativeFileChooser();
       browseFileWindowShowFlag = false;
     }
     if (debugWindowShowFlag) {
@@ -1893,6 +1891,18 @@ void Ep128EmuGUI::updateDisplay(double t)
     updateDisplay_windowSize();
   }
   updatePixelPerfectMenuLabel();
+#ifdef ENABLE_A02_2DFX
+  if (!exitFlag && typeid(vm) == typeid(Ep128::Ep128VM)) {
+    const bool attached = static_cast<const Ep128::Ep128VM&>(vm).getA02Enabled();
+    if (attached != a02Enabled) {
+      a02Enabled = attached;
+      updateMenu();
+      oldWindowWidth = -1;
+      updateDisplay_windowSize();
+      mainWindow->redraw();
+    }
+  }
+#endif
   syncRecordingStatusState();
 #ifdef ENABLE_A02_2DFX
   if (!exitFlag && a02Enabled && a02PowerLED) {
@@ -1999,12 +2009,13 @@ void Ep128EmuGUI::updateDisplay(double t)
         latestFrameItem->deactivate();
     }
   }
-  int   newDemoStatus = (vmThreadStatus.isRecordingDemo ?
-                         2 : (vmThreadStatus.isPlayingDemo ? 1 : 0));
+  int   newDemoStatus = (vmThreadStatus.isDemoRecordingPending ? 3 :
+                         (vmThreadStatus.isRecordingDemo ?
+                          2 : (vmThreadStatus.isPlayingDemo ? 1 : 0)));
   if (newDemoStatus != oldDemoStatus) {
     Fl_Menu_Item& m = getMenuItem(0);   // "File/Stop demo (" EP128EMU_ALT_KEY_TEXT "K)"
     if (newDemoStatus == 0) {
-      if (oldDemoStatus == 2)
+      if (oldDemoStatus >= 2)
         closeDemoFile(false);
       demoStatusDisplay1->hide();
       demoStatusDisplay2->hide();
@@ -2018,10 +2029,17 @@ void Ep128EmuGUI::updateDisplay(double t)
       if (newDemoStatus == 1) {
         demoStatusDisplay2->labelcolor(Fl_Color(6));
         demoStatusDisplay2->label("P");
+        demoStatusDisplay2->tooltip("Demo playback");
+      }
+      else if (newDemoStatus == 3) {
+        demoStatusDisplay2->labelcolor(Fl_Color(3));
+        demoStatusDisplay2->label("W");
+        demoStatusDisplay2->tooltip("Waiting for FILE: channels to close");
       }
       else {
         demoStatusDisplay2->labelcolor(Fl_Color(1));
         demoStatusDisplay2->label("R");
+        demoStatusDisplay2->tooltip("Demo recording");
       }
       m.activate();
     }
@@ -2149,7 +2167,7 @@ void Ep128EmuGUI::updateDisplay(double t)
     if (oldVideoRecordingFlag) {
       char elapsed[32];
       ep128emuFormatElapsed(elapsed, sizeof(elapsed),
-                            videoRecordTimer.getRealTime());
+                            vmThreadStatus.videoCaptureDurationSeconds);
       videoRecordTimeDisplay->copy_label(elapsed);
       videoRecordTimeDisplay->redraw();
       videoRecordStatusDisplay->redraw();
@@ -2287,8 +2305,8 @@ void Ep128EmuGUI::applyMenuSize()
       menuLineSpacing = 12;
   }
 #else
-  // UCRT64 FLTK uses host DPI already: preserve W06 Standard sizing and
-  // offer a modest, selectable enlarged Windows menu without Cocoa scaling.
+
+
   if (largeMenuEnabled) {
     menuTextSize = 18;
     menuLineSpacing = 6;
@@ -2461,11 +2479,6 @@ void Ep128EmuGUI::createMenus()
   mainMenuBar->add("File/Automatic screenshot folder/Use Pictures folder",
                    (char *) 0, &menuCallback_File_AutoScreenshotDefault,
                    (void *) this);
-#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
-  mainMenuBar->add("File/Screenshot confirmation sound", (char *) 0,
-                   &menuCallback_File_ScreenshotSound, (void *) this,
-                   FL_MENU_TOGGLE | (screenshotSoundEnabled ? FL_MENU_VALUE : 0));
-#endif
   mainMenuBar->add("File/Quit (Shift+F12)",
                    (char *) 0, &menuCallback_File_Quit, (void *) this);
   mainMenuBar->add("Machine/Speed/No limit",
@@ -2500,6 +2513,8 @@ void Ep128EmuGUI::createMenus()
                      (char *) 0, &menuCallback_Machine_SpeccyDOSBundled1772, (void *) this);
     mainMenuBar->add("Machine/SpeccyDOS/Load external SpeccyDOS 4.x ROM...",
                      (char *) 0, &menuCallback_Machine_SpeccyDOSROM, (void *) this);
+    mainMenuBar->add("Machine/SpeccyDOS/Magic button (NMI)",
+                     (char *) 0, &menuCallback_Machine_DiskMagic, (void *) this);
     mainMenuBar->add("Machine/SpeccyDOS/Disable SpeccyDOS",
                      (char *) 0, &menuCallback_Machine_SpeccyDOSDisable, (void *) this);
     mainMenuBar->add("Machine/Beta Disk/Enable TR-DOS 5.03 (recommended)",
@@ -2510,6 +2525,8 @@ void Ep128EmuGUI::createMenus()
                      (char *) 0, &menuCallback_Machine_BetaDiskBundled604, (void *) this);
     mainMenuBar->add("Machine/Beta Disk/Load external 16K TR-DOS ROM...",
                      (char *) 0, &menuCallback_Machine_BetaDiskROM, (void *) this);
+    mainMenuBar->add("Machine/Beta Disk/Magic button (NMI)",
+                     (char *) 0, &menuCallback_Machine_DiskMagic, (void *) this);
     mainMenuBar->add("Machine/Beta Disk/Disable Beta Disk",
                      (char *) 0, &menuCallback_Machine_BetaDiskDisable, (void *) this);
   }
@@ -2528,9 +2545,9 @@ void Ep128EmuGUI::createMenus()
                      (char *) 0, &menuCallback_Machine_PrinterNewFile,
                      (void *) this);
   }
-  // Mac T013/T014: a descriptive label is not an FLTK accelerator.
-  // Windows needs the same native menubar delivery as the accepted Mac case;
-  // legacy FL_KEYDOWN and FL_SHORTCUT host routes remain as fallbacks.
+
+
+
 #ifdef WIN32
   const int tapeOpenMenuShortcut = FL_ALT | 't';
 #else
@@ -2600,6 +2617,9 @@ void Ep128EmuGUI::createMenus()
                    (char *) 0, &menuCallback_Machine_QuickCfgS1, (void *) this);
   mainMenuBar->add("Machine/Quick configuration/Save config 2",
                    (char *) 0, &menuCallback_Machine_QuickCfgS2, (void *) this);
+  if (typeid(vm) == typeid(ZX128::ZX128VM))
+    mainMenuBar->add("Machine/NMI",
+                     (char *) 0, &menuCallback_Machine_NMI, (void *) this);
   mainMenuBar->add("Machine/Toggle pause",
                    (char *) 0, &menuCallback_Machine_Pause, (void *) this);
   mainMenuBar->add("Machine/Frame Navigation/1 frame backward",
@@ -2749,14 +2769,19 @@ void Ep128EmuGUI::createMenus()
                      (void *) this, FL_MENU_TOGGLE);
   }
 #endif
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+  mainMenuBar->add("Options/Sound/Screenshot confirmation sound", (char *) 0,
+                   &menuCallback_File_ScreenshotSound, (void *) this,
+                   FL_MENU_TOGGLE | (screenshotSoundEnabled ? FL_MENU_VALUE : 0));
+#endif
   mainMenuBar->add("Options/Sound/Increase volume",
                    (char *) 0, &menuCallback_Options_SndIncVol, (void *) this);
   mainMenuBar->add("Options/Sound/Decrease volume",
                    (char *) 0, &menuCallback_Options_SndDecVol, (void *) this);
-  // The legacy Alt+U text is only a label. On Windows FLTK can route the
-  // first Alt+letter through the menu's FL_SHORTCUT path instead of to the
-  // emulator display. Give that path a real accelerator too, as for the
-  // accepted macOS frame-navigation shortcut; do not steal guest U presses.
+
+
+
+
 #ifdef WIN32
   const int soundConfigMenuShortcut = FL_ALT | 'u';
 #else
@@ -2868,13 +2893,14 @@ void Ep128EmuGUI::run()
     }
     catch (std::exception& e) {
       startupError = e.what();
+      c09RememberedMedia.clear(); // reject partially loaded media records
     }
   }
   catch (...) {
   }
 #ifdef WIN32
-  // Windows Program Files is not a writable default for EF02 screenshot.
-  // Mirror the accepted Mac Pictures/home fallback using Unicode Win32 APIs.
+
+
   if (screenshotDirectory.empty() || screenshotDirectory == ".") {
     const wchar_t *home = _wgetenv(L"USERPROFILE");
     if (home && *home) {
@@ -2903,6 +2929,25 @@ void Ep128EmuGUI::run()
   // Apply the persisted menu-size choice before the main window is shown.
   applyMenuSize();
 #endif
+#ifdef ENABLE_A02_2DFX
+  // The VM is initially paused, but its hardware constructor attaches the
+  // card. Apply the loaded preference before any window or GUI callback
+  // can synchronize the old attachment back into the saved setting.
+  // Fresh profiles retain the constructor's GUI OFF default.
+  if (vmThread.lock(0x7FFFFFFF) != 0)
+    throw Ep128Emu::Exception("Cannot lock VM for initial 2DFX configuration");
+  try {
+    if (typeid(vm) == typeid(Ep128::Ep128VM))
+      static_cast<Ep128::Ep128VM&>(vm).setA02Enabled(a02Enabled);
+    else if (typeid(vm) == typeid(TVC64::TVC64VM))
+      static_cast<TVC64::TVC64VM&>(vm).setA02Enabled(a02Enabled);
+  }
+  catch (...) {
+    vmThread.unlock();
+    throw;
+  }
+  vmThread.unlock();
+#endif
   // Legacy builds silently opted users into printer interception. Ignore
   // their saved TRUE until explicitly enabled under the new opt-in policy.
   if (printerCaptureOptInVersion < 1) {
@@ -2926,9 +2971,9 @@ void Ep128EmuGUI::run()
   if (printerOutputFormat != 0 && printerOutputFormat != 1)
     printerOutputFormat = 0;
 #ifdef WIN32
-  // The installed executable usually lives in read-only Program Files.
-  // EF05 accepted GUI uses '.' for legacy printer output; migrate only
-  // the built-in default to the user's writable Documents folder.
+
+
+
   if (printerOutputDirectory.empty() || printerOutputDirectory == ".") {
     const wchar_t *home = _wgetenv(L"USERPROFILE");
     if (home && *home) {
@@ -2953,8 +2998,8 @@ void Ep128EmuGUI::run()
       appShortcutStrings[EP_SC_PREVIOUS_FRAME] = "Comma";
       appShortcutStrings[EP_SC_NEXT_FRAME] = "Period";
     }
-    // T076 unifies timeline navigation on the horizontal arrow-key family:
-    // Left/Right = one frame, Shift+Left/Right = 100, Home/End = endpoints.
+
+
     if (appShortcutStrings[EP_SC_PREVIOUS_FRAME] == "Comma" &&
         appShortcutStrings[EP_SC_NEXT_FRAME] == "Period") {
       appShortcutStrings[EP_SC_PREVIOUS_FRAME] = "Left";
@@ -2965,6 +3010,17 @@ void Ep128EmuGUI::run()
     for (int i = 0; i < EP_SC_COUNT; i++)
       values[i] = appShortcutStrings[i];
     std::string shortcutError;
+    // Old profiles may already use the newly introduced default. Preserve all
+    // existing bindings; choose a free NMI default instead of resetting them.
+    if (values[EP_SC_ZX_NMI] == ep128emuAppShortcutDefault(EP_SC_ZX_NMI)) {
+      const char *alternatives[] = { "Ctrl+Shift+N", "Ctrl+Alt+N",
+                                     "Ctrl+Shift+F8", "Ctrl+Shift+F7" };
+      for (size_t j = 0; j < sizeof(alternatives) / sizeof(alternatives[0]); j++) {
+        values[EP_SC_ZX_NMI] = alternatives[j];
+        if (setApplicationShortcuts(values, shortcutError))
+          break;
+      }
+    }
     if (!setApplicationShortcuts(values, shortcutError)) {
       resetApplicationShortcuts();
       if (!startupError.empty())
@@ -3039,8 +3095,8 @@ void Ep128EmuGUI::run()
 #endif
   emulatorWindow->show();
 #ifdef WIN32
-  // Win32 Explorer/Parallels CF_HDROP works via an explicit OLE native drop
-  // target. FLTK's GL child does not reliably deliver FL_DND_* on Windows.
+
+
   (void) Ep128EmuWinDrop::attach(
       reinterpret_cast<void *>(fl_xid(mainWindow)),
       reinterpret_cast<void *>(fl_xid(emulatorWindow)),
@@ -3062,16 +3118,6 @@ void Ep128EmuGUI::run()
   vm.setFileNameCallback(&fileNameCallback, (void *) this);
   vm.setBreakPointCallback(&Ep128EmuGUI_DebugWindow::breakPointCallback,
                            (void *) debugWindow);
-#ifdef ENABLE_A02_2DFX
-  // GUI configuration was loaded before the VM thread started. The
-  // menu checkmark alone is insufficient: the EP/TVC hardware defaults
-  // to attached in existing builds. Restore the saved physical 2DFX
-  // attachment, including I/O callbacks and IRQ, while VMThread is locked.
-  if (typeid(vm) == typeid(Ep128::Ep128VM))
-    static_cast<Ep128::Ep128VM&>(vm).setA02Enabled(a02Enabled);
-  else if (typeid(vm) == typeid(TVC64::TVC64VM))
-    static_cast<TVC64::TVC64VM&>(vm).setA02Enabled(a02Enabled);
-#endif
   // Protected by the already-held VMThread lock. Enterprise only.
   if (typeid(vm) == typeid(Ep128::Ep128VM)) {
     Ep128::Ep128VM& ep = static_cast<Ep128::Ep128VM&>(vm);
@@ -3113,6 +3159,11 @@ void Ep128EmuGUI::run()
   do {
     updateDisplay();
   } while (mainWindow->shown() && !exitFlag);
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+  // Cancel the GUI-owned timer and restore the original floppy controls
+  // before the emulator window and per-machine resources are destroyed.
+  c09DiskPanelClose_(false);
+#endif
 #ifdef WIN32
   Ep128EmuWinDrop::detach();
 #endif
@@ -3136,6 +3187,20 @@ void Ep128EmuGUI::run()
   Fl::unlock();
   vmThread.quit(true);
   Fl::lock();
+  captureRememberedZXMedia(); // final sync after worker join, before config save
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+  if (diagnosticLoggingEnabled) {
+    const Ep128Emu::AudioOutput_PortAudio *pa =
+        dynamic_cast<const Ep128Emu::AudioOutput_PortAudio *>(&audioOutput);
+    if (pa) {
+      for (unsigned i=0; i<4; i++) {
+        const std::string summary=pa->getWinPerfSummary(i);
+        if (!summary.empty())
+          Ep128EmuDiagnostic::event("WINPERF_AUDIO",summary.c_str());
+      }
+    }
+  }
+#endif
   if (mainWindow->shown())
     mainWindow->hide();
   updateDisplay();
@@ -3391,8 +3456,21 @@ int Ep128EmuGUI::handleFLTKEvent(void *userData, int event)
 #endif
   switch (event) {
   case FL_FOCUS:
+    // The release may have happened in a different window. Do not retain
+    // cancelled ownership for keys that are no longer physically held.
+    for (int i = 0; i < 4; ++i) {
+      if (gui_.functionKeyOwner[i] == -3 && !Fl::get_key(FL_F + 9 + i))
+        gui_.functionKeyOwner[i] = 0;
+    }
     return 1;
   case FL_UNFOCUS:
+    // Existing focus-loss keyboard reset cancels guest and host actions.
+    // Keep a held physical F key consumed until release, so a settings
+    // window or synchronous callback cannot cause a second activation.
+    for (int i = 0; i < 4; ++i) {
+      if (gui_.functionKeyOwner[i] != 0)
+        gui_.functionKeyOwner[i] = Fl::get_key(FL_F + 9 + i) ? -3 : 0;
+    }
     gui_.functionKeyState = 0U;
     gui_.appShortcutPressedMask = 0U;
     Fl::remove_timeout(&Ep128EmuGUI::nextFrameRepeatCallback, (void *) &gui_);
@@ -3462,8 +3540,41 @@ int Ep128EmuGUI::handleFLTKEvent(void *userData, int event)
 #endif
       bool  isKeyPress = (event == FL_KEYDOWN);
 
+      // F9-F12 share physical keys between legacy Shift actions,
+      // configurable actions and guest input. Route releases and repeats
+      // by the original owner, before either modifier-sensitive dispatcher.
+      // 0: idle; -1: legacy Shift; -2: app; -3: consumed/cancelled;
+      // positive: guest key code + 1 (the original keyboard mapping).
+      const int functionIndex = keyCode - (FL_F + 9);
+      int *functionOwner = (functionIndex >= 0 && functionIndex < 4 ?
+                           &gui_.functionKeyOwner[functionIndex] : 0);
+      if (functionOwner) {
+        if (!isKeyPress) {
+          const int owner = *functionOwner;
+          *functionOwner = 0;
+          if (owner == -1)
+            gui_.functionKeyState &= ~(uint32_t(1U) << functionIndex);
+          else if (owner == -2)
+            (void) gui_.handleApplicationShortcut(keyCode, false);
+          else if (owner > 0) {
+            try {
+              gui_.vmThread.setKeyboardState(uint8_t(owner - 1), false);
+            }
+            catch (std::exception& e) {
+              gui_.errorMessage(e.what());
+            }
+          }
+          return 1;
+        }
+        if (*functionOwner != 0)
+          return 1;             // physical repeat, not a new shortcut
+        *functionOwner = -2;    // reserve before potentially reentrant callback
+      }
+
       if (gui_.handleApplicationShortcut(keyCode, isKeyPress))
         return 1;
+      if (functionOwner)
+        *functionOwner = -3;    // consumed unless assigned below
 
 #ifdef ENABLE_A02_2DFX
       // Option+X toggles only the installed EP/TVC expansion. Consume
@@ -3553,6 +3664,8 @@ int Ep128EmuGUI::handleFLTKEvent(void *userData, int event)
       if (!altShortcutPress && !legacyShiftFunctionShortcut) {
         int   n = gui_.config.convertKeyCode(keyCode);
         if (n >= 0 && (gui_.functionKeyState == 0U || !isKeyPress)) {
+          if (functionOwner)
+            *functionOwner = n + 1;
           try {
 #ifdef WIN32
             if (keyCode == FL_Shift_L || keyCode == FL_Shift_R) {
@@ -3585,8 +3698,11 @@ int Ep128EmuGUI::handleFLTKEvent(void *userData, int event)
       case (FL_F + 10):
       case (FL_F + 11):
       case (FL_F + 12):
-        if (Fl::event_shift())
+        if (Fl::event_shift()) {
           n = 4 + keyCode - (FL_F + 9);
+          // Set ownership before the callback (which can change focus).
+          *functionOwner = -1;
+        }
         break;
       case FL_Page_Down:
         n = 12;
@@ -3733,6 +3849,11 @@ int Ep128EmuGUI::handleFLTKEvent(void *userData, int event)
     }
     return 1;
   case FL_SHORTCUT:
+    // A repeat may also reach the menu shortcut path. An already-owned
+    // function key must not activate another host action here.
+    if (Fl::event_key() >= FL_F + 9 && Fl::event_key() <= FL_F + 12 &&
+        gui_.functionKeyOwner[Fl::event_key() - (FL_F + 9)] != 0)
+      return 1;
 #ifdef WIN32
     // Windows may synthesize FL_SHORTCUT for the first Alt+key while the
     // native menu is activating. Give registered application shortcuts first
@@ -3776,18 +3897,18 @@ int Ep128EmuGUI::handleFLTKEvent(void *userData, int event)
 bool Ep128EmuGUI::lockVMThread(size_t t)
 {
 #ifdef WIN32
-  // TASMON/FileIO F1 suspends the VM inside the guest-owned native file
-  // chooser. Windows common dialogs pump messages (including FLTK checks).
-  // A nested UI VM-lock attempt cannot be acknowledged until the guest
-  // chooser returns, so do not block for two seconds or create a second
-  // modal error window while the expected native chooser owns the UI.
-  // Only the UI thread is excluded; the VM worker itself is unchanged.
-  if (guestFileIOPickerActive.load(std::memory_order_acquire) &&
-      uintptr_t(GetCurrentThreadId()) == mainThreadID) {
+  const uintptr_t callerThreadID=uintptr_t(GetCurrentThreadId());
+#else
+  const uintptr_t callerThreadID=uintptr_t(pthread_self());
+#endif
+  // The guest-owned native chooser cannot acknowledge the GUI's VM lock.
+  if(guestFileIOPickerActive.load(std::memory_order_acquire) &&
+     callerThreadID==mainThreadID) {
+#ifdef WIN32
     ep128emuWindowsGuiTrace("VMLOCK-SKIPPED-GUEST-PICKER", -1, 0, 0);
+#endif
     return false;
   }
-#endif
   const int result = vmThread.lock(t);
   // -1 means the VM has already been instructed to exit (normal on a
   // machine-type restart). This is NOT a responsiveness timeout; showing a
@@ -3795,6 +3916,10 @@ bool Ep128EmuGUI::lockVMThread(size_t t)
   if (result < 0)
     return false;
   if (result > 0) {
+    // A guest request can begin between the initial check and lock().
+    // Do not open another modal error above the pending native chooser.
+    if(guestFileIOPickerActive.load(std::memory_order_acquire) &&
+       callerThreadID==mainThreadID)return false;
 #ifdef WIN32
     ep128emuWindowsGuiTrace(
         guestFileIOPickerActive.load(std::memory_order_acquire)
@@ -4153,11 +4278,11 @@ static std::string ep128emuArchiveFindStandardROMDirectory(
 
 bool Ep128EmuGUI::archiveCurrentSetupSupportsAutoRun() const
 {
-  // The keyboard-driven Drag & Run loader is qualified only for the classic
-  // EXOS 2.1 startup path with an IS-BASIC 2.0/2.1 ROM present somewhere in
-  // the configured ROM set. Newer ZozoTools/EXOS 2.4 startup environments
-  // use a different boot/program-selection flow and cannot safely share the
-  // T081 BASIC-style LOAD injection.
+  // Keyboard-driven loading requires the classic EXOS 2.1 / IS-BASIC boot flow.
+  // Newer startup environments use a different program-selection flow.
+
+
+
   if (!config.memory.configFile.empty())
     return false;
 
@@ -4182,11 +4307,11 @@ bool Ep128EmuGUI::archiveCurrentSetupSupportsAutoRun() const
 bool Ep128EmuGUI::archiveStandard128KAvailable() const
 {
 #ifdef WIN32
-  // Preserve the W05 installer/Program Files ROM directory resolver.
+
   return ep128emuArchiveROMsPresent(
       ep128emuArchiveFindStandardROMDirectory(romImageDirectory));
 #else
-  // EF08N macOS uses the complete same-directory source ROM set resolver.
+
   Ep128EmuArchiveStandard128::ROMSet selected;
   return ep128emuFindArchiveStandard128KROMs(romImageDirectory,config,selected);
 #endif
@@ -4419,10 +4544,10 @@ void Ep128EmuGUI::finishArchiveFileIOOverride(bool updateWindowFlag_,
       (autoRunActive || archiveAutoRunSpeedOverrideActive ||
        archiveTemporaryConfigActive || !archiveTemporaryDirectory.empty());
   if (!archiveStateActive) {
-    // An ordinary ASCII/binary/quick configuration load must publish the
-    // requested RAM, ROM and VM settings to the running machine too.  This
-    // helper is shared by those paths; without an archive override it used
-    // to return before applying anything (EF08W regression).
+
+
+
+
     applyEmulatorConfiguration(updateWindowFlag_);
     return;
   }
@@ -4569,9 +4694,9 @@ void Ep128EmuGUI::archiveAutoRunStep()
     if (archiveAutoRunPhase == 2) {
       const uint64_t nFrames =
           display.getFrameSequenceNumber() - archiveAutoRunPostStartupFrame;
-      // Passive X11 captures show BASIC still initializing 5 s after the
-      // SPACE handoff. Linux must wait 10 guest seconds before typing LOAD;
-      // the accepted Windows/macOS startup cadence remains unchanged.
+      // Allow BASIC to become ready before injecting LOAD on Linux.
+
+
 #ifdef __linux__
       const uint64_t waitFrames = 500ULL;
 #else
@@ -4581,9 +4706,9 @@ void Ep128EmuGUI::archiveAutoRunStep()
         Fl::add_timeout(0.020, &archiveAutoRunCallback, (void *) this);
         return;
       }
-      // The accepted macOS T081I/L path keeps Full Speed through LOAD.
-      // Windows retains W01D's guest-frame key-down/release gates instead
-      // of throttling keyboard injection to a hard-coded 400% ceiling.
+      // Keep Full Speed through LOAD; use guest-frame key gates on Windows.
+
+
       archiveAutoRunPhase = 3;
       Fl::add_timeout(0.001, &archiveAutoRunCallback, (void *) this);
       return;
@@ -4918,8 +5043,8 @@ void Ep128EmuGUI::droppedFileCallback(void *userData)
   gui_.pendingDroppedFiles.clear();
   if (!fileList.empty()) {
 #ifdef WIN32
-    // Deferred by 1 ms from the native OLE drop: Explorer/Parallels must no
-    // longer obscure our configuration selector or the resumed emulator.
+
+
     ep128emuActivateWindowsDroppedFileWindow(gui_.mainWindow,
                                               gui_.emulatorWindow);
 #endif
@@ -4955,9 +5080,49 @@ bool Ep128EmuGUI::browseAudioOutputFile(std::string& fileName)
   return true;
 }
 
+unsigned int Ep128EmuGUI::legacyFloppyFolderGroup() const
+{
+  if (typeid(vm) == typeid(CPC464::CPC464VM))
+    return Ep128EmuDiskFolderHistory::CPC;
+  if (typeid(vm) == typeid(TVC64::TVC64VM))
+    return Ep128EmuDiskFolderHistory::TVC;
+  return Ep128EmuDiskFolderHistory::Enterprise;
+}
+
+bool Ep128EmuGUI::browseDiskImage(std::string& fileName, unsigned int family,
+                                  unsigned int drive, const char *pattern,
+                                  const char *title)
+{
+  // The production SCons toolchain is intentionally pre-C++11: keep the
+  // same commit-on-success contract without relying on lambda expressions.
+  std::string& saved = diskImageFolderHistory.entry(family, drive);
+  std::string directory(saved.empty() ? Ep128Emu::getEp128EmuHomeDirectory() : saved);
+  if (!browseFile(fileName, directory, pattern,
+                  Fl_Native_File_Chooser::BROWSE_FILE, title))
+    return false;
+  if (!directory.empty())
+    saved = directory;
+  return true;
+}
+
+int Ep128EmuGUI::showNativeFileChooser()
+{
+  Ep128EmuNativePicker::Gate::Show showing(nativePickerGate);
+  if(!showing.owned()) return 1;
+  try { return browseFileWindow->show(); }
+  catch (...) { return -1; }
+}
+
 bool Ep128EmuGUI::browseFile(std::string& fileName, std::string& dirName,
                              const char *pattern, int type, const char *title)
 {
+  // Reserve the chooser before any configuration or result access.
+  Ep128EmuNativePicker::Gate::Lease lease(nativePickerGate);
+  if(!lease.owned()) {
+    fileName.clear();
+    Ep128EmuDiagnostic::event("NATIVE_PICKER","Concurrent request declined; retry after closing chooser");
+    return false;
+  }
   bool    retval = false;
   bool    lockFlag = false;
   try {
@@ -4976,6 +5141,13 @@ bool Ep128EmuGUI::browseFile(std::string& fileName, std::string& dirName,
             ? Fl_Native_File_Chooser::SAVEAS_CONFIRM
             : Fl_Native_File_Chooser::NO_OPTIONS);
     browseFileWindow->title(title);
+#ifdef WIN32
+    // A shared chooser must not carry another dialog's filter selection.
+    const char *previousPattern = browseFileWindow->filter();
+    if (type == Fl_Native_File_Chooser::BROWSE_FILE && pattern &&
+        (!previousPattern || std::strcmp(previousPattern, pattern) != 0))
+      browseFileWindow->filter_value(0);
+#endif
     browseFileWindow->filter(pattern);
     browseFileWindow->directory(dirName.c_str());
     if (type != Fl_Native_File_Chooser::BROWSE_DIRECTORY &&
@@ -4993,6 +5165,23 @@ bool Ep128EmuGUI::browseFile(std::string& fileName, std::string& dirName,
         }
         tmp2 += tmp;
         tmp = tmp2;
+      }
+#endif
+#ifdef WIN32
+      if (type == Fl_Native_File_Chooser::BROWSE_FILE &&
+          !dirName.empty()) {
+        // Each open dialog owns its start folder; Windows history must not override it.
+        char absoluteDirectory[4096];
+        fl_filename_absolute(absoluteDirectory, sizeof(absoluteDirectory),
+                             dirName.c_str());
+        tmp2 = absoluteDirectory;
+        if (tmp2[tmp2.length() - 1] != '/' &&
+            tmp2[tmp2.length() - 1] != '\\')
+          tmp2 += '\\';
+        tmp2 += tmp.empty() ? Ep128Emu::windowsOpenFileMask(
+                                  pattern, browseFileWindow->filter_value()) : tmp;
+        tmp = tmp2;
+        browseFileWindow->directory((const char *) 0);
       }
 #endif
       browseFileWindow->preset_file(tmp.c_str());
@@ -5018,7 +5207,7 @@ bool Ep128EmuGUI::browseFile(std::string& fileName, std::string& dirName,
       } while (browseFileWindowShowFlag);
     }
     else {
-      browseFileStatus = browseFileWindow->show();
+      browseFileStatus = showNativeFileChooser();
     }
     if (browseFileStatus < 0) {
       const char  *s = browseFileWindow->errmsg();
@@ -5141,7 +5330,7 @@ void Ep128EmuGUI::applyEmulatorConfiguration(bool updateWindowFlag_)
         config.joystickSettingsChanged = false;
       }
       if (updateWindowFlag_) {
-        if (diskConfigWindow->shown())
+        if (diskConfigWindow->shown() && typeid(vm)!=typeid(ZX128::ZX128VM))
           diskConfigWindow->updateWindow();
         if (displaySettingsWindow->shown())
           displaySettingsWindow->updateWindow();
@@ -5526,6 +5715,9 @@ bool Ep128EmuGUI::handleApplicationShortcut(int keyCode, bool isKeyPress)
         appShortcutModifiers[i] != modifiers)
       continue;
 
+    // A Spectrum-only shortcut must not swallow a guest key on other machines.
+    if (i == EP_SC_ZX_NMI && typeid(vm) != typeid(ZX128::ZX128VM))
+      continue;
     const bool pauseLocalTimelineNavigation =
         ((i == EP_SC_NEXT_FRAME || i == EP_SC_PREVIOUS_FRAME ||
           i == EP_SC_OLDEST_FRAME || i == EP_SC_LATEST_FRAME) &&
@@ -5588,6 +5780,9 @@ bool Ep128EmuGUI::handleApplicationShortcut(int keyCode, bool isKeyPress)
       break;
     case EP_SC_TAPE_FORCE_TOGGLE:
       menuCallback_Machine_TapeForce((Fl_Widget *) 0, (void *) this);
+      break;
+    case EP_SC_ZX_NMI:
+      menuCallback_Machine_NMI((Fl_Widget *) 0, (void *) this);
       break;
     case EP_SC_TRDOS_ENTER:
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
@@ -5661,6 +5856,13 @@ static void ep128emuSetMenuItemEnabled(Fl_Menu_Bar *bar,
 
 void Ep128EmuGUI::updateMenu()
 {
+  const Fl_Menu_Item *screenshotSoundItem =
+      mainMenuBar->find_item("Options/Sound/Screenshot confirmation sound");
+  if (screenshotSoundItem) {
+    Fl_Menu_Item *item = const_cast<Fl_Menu_Item *>(screenshotSoundItem);
+    if (screenshotSoundEnabled) item->set();
+    else item->clear();
+  }
   // "Machine/Speed/No limit"
   if (config.vm.speedPercentage == 0U)
     getMenuItem(3).set();
@@ -5757,11 +5959,13 @@ void Ep128EmuGUI::updateMenu()
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/SpeccyDOS/SpeccyDOS 4.2 - WD1770 (bundled ROM)", canEnable);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/SpeccyDOS/SpeccyDOS 4.2 - WD1772 (bundled ROM)", canEnable);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/SpeccyDOS/Load external SpeccyDOS 4.x ROM...", canEnable);
+    ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/SpeccyDOS/Magic button (NMI)", speccyOn && idleInput);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/SpeccyDOS/Disable SpeccyDOS", speccyOn);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/Beta Disk/Enable TR-DOS 5.03 (recommended)", canEnable);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/Beta Disk/Enable TR-DOS 5.04T (verified)", canEnable);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/Beta Disk/Enable TR-DOS 6.04", canEnable);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/Beta Disk/Load external 16K TR-DOS ROM...", canEnable);
+    ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/Beta Disk/Magic button (NMI)", betaOn && idleInput);
     ep128emuSetMenuItemEnabled(mainMenuBar, "Machine/Beta Disk/Disable Beta Disk", betaOn && idleInput);
     ep128emuSetMenuItemEnabled(mainMenuBar, "File/Save snapshot (" EP128EMU_ALT_KEY_TEXT "S)", !betaOn && !speccyOn);
     ep128emuSetMenuItemEnabled(mainMenuBar, "File/Quick snapshot/Save", !betaOn && !speccyOn);
@@ -5783,10 +5987,13 @@ void Ep128EmuGUI::fileNameCallback(void *userData, std::string& fileName)
 #ifdef WIN32
     ep128emuWindowsGuiTrace("GUEST-FILEIO-CHOOSER-BEGIN", -1, 0, 0);
 #endif
-    std::string tmp(gui_.config.fileio.workingDirectory);
-    gui_.browseFile(fileName, tmp, "All files\t*",
-                    Fl_Native_File_Chooser::BROWSE_FILE,
-                    "Open file");
+    std::string tmp(gui_.vm.getWorkingDirectory());
+    if (gui_.browseFile(fileName, tmp, "All files\t*",
+                        Fl_Native_File_Chooser::BROWSE_FILE,
+                        "Open file")) {
+      // The callback runs on the VM thread; keep this outside ConfigurationDB.
+      gui_.vm.setWorkingDirectory(tmp);
+    }
   }
   catch (std::exception& e) {
     gui_.errorMessage(e.what());
@@ -6021,6 +6228,11 @@ bool Ep128EmuGUI::closeDemoFile(bool stopDemo_)
       throw;
     }
     unlockVMThread();
+  }
+  // A cancelled pending request has no snapshot or demo stream to save.
+  if (f->getBufferDataSize() == 0) {
+    delete f;
+    return true;
   }
   try {
     writeFile(*f, fName.c_str());
@@ -6497,6 +6709,8 @@ void Ep128EmuGUI::menuCallback_File_RecordDemo(Fl_Widget *o, void *v)
             // The barrier must be synchronous, not queued behind a rewind.
             gui_.vmThread.clearRewindHistoryLocked(true);
             gui_.vm.recordDemo(*(gui_.demoRecordFile));
+            // Ignore cached status belonging to the preceding request.
+            gui_.oldDemoStatus = -1;
           }
           catch (...) {
             gui_.unlockVMThread();
@@ -6608,8 +6822,12 @@ void Ep128EmuGUI::menuCallback_File_RecordVideo(Fl_Widget *o, void *v)
     if (modernFormat) {
       Ep128Emu::setFileNameExtension(tmp, "mp4");
       outputFileName = tmp;
-      captureFileName = tmp + ".ep128emu-tmp.avi";
-      (void) std::remove(captureFileName.c_str());
+      if (fl_access(outputFileName.c_str(), 0) == 0)
+        throw Ep128Emu::Exception(
+            "The selected MP4 file already exists. Choose a new filename. "
+            "Existing MP4 files are never overwritten.");
+      // The staged AVI is allocated exclusively after obtaining the VM lock;
+      // a previous failed MP4 conversion must never be truncated.
     }
     else {
       Ep128Emu::setFileNameExtension(tmp, "avi");
@@ -6618,6 +6836,12 @@ void Ep128EmuGUI::menuCallback_File_RecordVideo(Fl_Widget *o, void *v)
 
     if (gui_.lockVMThread()) {
       try {
+        if (modernFormat &&
+            !Ep128EmuVideo::reserveTemporaryAVI(outputFileName,
+                                                captureFileName))
+          throw Ep128Emu::Exception(
+              "Could not reserve a new AVI staging file. "
+              "Existing recordings were left untouched.");
         gui_.vm.openVideoCapture(gui_.config.videoCapture.frameRate,
                                  (format == 3),
                                  &Ep128EmuGUI::errorMessageCallback,
@@ -6676,14 +6900,33 @@ void Ep128EmuGUI::menuCallback_File_StopAVIRecord(Fl_Widget *o, void *v)
       Fl::wait(0.0);
 
       std::string conversionError;
-      bool success = convertVideoCaptureToMP4(
-          tempFileName, outputFileName, (format == 1), conversionError);
-      if (success) {
-        (void) std::remove(tempFileName.c_str());
+      std::string stagedMP4;
+      bool stageReserved = Ep128EmuVideo::reserveTemporaryMP4(
+          outputFileName, stagedMP4);
+      if (!stageReserved) {
+        conversionError = "Cannot reserve a private MP4 staging file. ";
+        conversionError += "Existing MP4 files have not been changed.";
+      }
+      else if (convertVideoCaptureToMP4(
+                   tempFileName, stagedMP4, (format == 1), conversionError)) {
+        if (Ep128EmuVideo::publishTemporaryMP4(stagedMP4, outputFileName)) {
+          (void) std::remove(tempFileName.c_str());
+          // The unique MP4 stage has now become the final output.
+          stageReserved = false;
+        }
+        else {
+          conversionError = "The selected MP4 file already exists or ";
+          conversionError += "cannot be created. It was not changed.";
+          conversionError += "\nCompleted MP4 saved at: " + stagedMP4;
+          // Preserve both completed MP4 stage and original AVI for recovery.
+        }
       }
       else {
-        (void) std::remove(outputFileName.c_str());
-        conversionError += "\nTemporary file: " + tempFileName;
+        // The only MP4 we may remove is the private stage we created.
+        (void) std::remove(stagedMP4.c_str());
+      }
+      if (!conversionError.empty()) {
+        conversionError += "\nOriginal AVI: " + tempFileName;
         gui_.errorMessage(conversionError.c_str());
       }
 
@@ -6718,8 +6961,8 @@ void Ep128EmuGUI::menuCallback_File_ScreenshotSound(Fl_Widget *o, void *v)
   (void) o;
   Ep128EmuGUI& gui_ = *(reinterpret_cast<Ep128EmuGUI *>(v));
   const Fl_Menu_Item *item =
-      gui_.mainMenuBar->find_item("File/Screenshot confirmation sound");
-  gui_.screenshotSoundEnabled = (item && item->value() != 0);
+      gui_.mainMenuBar->find_item("Options/Sound/Screenshot confirmation sound");
+  if (item) gui_.screenshotSoundEnabled = (item->value() != 0);
 }
 
 void Ep128EmuGUI::menuCallback_File_AutoScreenshotFolder(Fl_Widget *o, void *v)
@@ -6752,11 +6995,11 @@ void Ep128EmuGUI::menuCallback_File_AutoScreenshotDefault(Fl_Widget *o, void *v)
   Fl::add_timeout(2.0, &screenshotNoticeTimeout, (void *) &gui_);
 }
 
-// C10: the C09 disk window is *presented* modeless, but C09 still owns an
-// inner FLTK wait until the shared legacy controls are restored. Defer a
-// File/Quit from that inner callback until it has fully unwound: otherwise
-// shutdown and the panel's VM lock can overlap or attempt to lock an exiting
-// emulation worker. Do not bypass the durable SDD/TRD sync gate.
+// Defer Quit until the nested disk event loop has restored shared controls.
+// Never overlap the VM lock with worker exit or bypass durable media sync.
+
+
+
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
 namespace {
   static bool c09DiskPanelOpen=false;
@@ -6769,8 +7012,8 @@ namespace {
       return;
     }
     c09PendingQuit=false;
-    // The main FLTK window has the original File/Quit callback; execute it
-    // after C09 has restored ALL shared legacy disk controls (RAII).
+
+
     if(gui && gui->mainWindow && gui->mainWindow->shown())
       gui->mainWindow->do_callback();
   }
@@ -6783,13 +7026,14 @@ namespace {
 // A failed sync preserves the live drive and its dirty cache for retry.
 bool Ep128EmuGUI::checkWritableSDDBeforeShutdown()
 {
+  c09GracefulMediaStop=false;
   if (ep128emuMachineType(vm) != 1) return true;
   bool anyMedia=false;
   for (unsigned n=0;n<4;++n)
     if (!c09SpeccyImagePath[n].empty() || !c09BetaImagePath[n].empty())
       anyMedia=true;
   if (!speccyDOSMountedSDDPath.empty()) anyMedia=true;
-  if (!anyMedia) return true;
+  if (!anyMedia) { c09GracefulMediaStop=true; return true; }
   if (!lockVMThread())
     throw std::runtime_error("ZX disk: VM is busy; shutdown cancelled");
   try {
@@ -6808,20 +7052,91 @@ bool Ep128EmuGUI::checkWritableSDDBeforeShutdown()
   }
   catch (...) {unlockVMThread();throw;}
   unlockVMThread();
+  c09GracefulMediaStop=true;
   return true;
+}
+
+// Only after the original graceful sync gate and worker join.
+void Ep128EmuGUI::captureRememberedZXMedia()
+{
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+  if(typeid(vm)!=typeid(ZX128::ZX128VM)) return;
+  ZX128::ZX128VM& zx=static_cast<ZX128::ZX128VM&>(vm);
+  ZX128::SpeccyDOSBus* sp=zx.getSpeccyDOSForTesting();
+  ZX128::BetaDiskBus* bd=zx.getBetaDiskForTesting();
+  if(bool(sp)==bool(bd)) return;
+  const unsigned f=bd?1U:0U;
+  Ep128EmuZXRemount::Family& saved=c09RememberedMedia.families[f];
+  saved.clear();
+  if(!c09GracefulMediaStop || errorFlag ||
+     !Ep128EmuZXRemount::validSHA(c09ActiveROMHash)) return;
+  try {
+    // No guest thread remains: capture final durable bytes, not a live cache.
+    if(sp) for(unsigned n=0;n<4;++n)
+      if(!sp->getDrive(n).syncNativeSDD()) return;
+    if(bd && !bd->syncWritableCopy()) return;
+    saved.rom=c09ActiveROMHash;
+    for(unsigned n=0;n<4;++n) {
+      try {
+        Ep128Emu::FloppyDrive& d=sp?sp->getDrive(n):bd->getDrive(n);
+        if(!d.haveDisk()) continue;
+        const std::string& path=sp?(n==0?speccyDOSMountedSDDPath:
+                                      c09SpeccyImagePath[n]):c09BetaImagePath[n];
+        saved.slots[n]=Ep128EmuZXRemount::capture(path,f,d,
+                      sp?d.isNativeSDDWritable():bd->isWritableCopyMounted(n));
+      } catch(const std::exception& e) {
+        Ep128EmuDiagnostic::event("ZX_REMOUNT_SAVE_SKIP",e.what());
+      }
+    }
+  } catch(...) { saved.clear(); }
+#endif
+}
+
+// Called only after explicit successful ROM install, under VMThread lock.
+std::string Ep128EmuGUI::restoreRememberedZXMedia(unsigned f,const std::vector<uint8_t>& rom)
+{
+  std::string warnings;
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+  ZX128::ZX128VM& zx=static_cast<ZX128::ZX128VM&>(vm);
+  ZX128::SpeccyDOSBus* sp=zx.getSpeccyDOSForTesting();
+  ZX128::BetaDiskBus* bd=zx.getBetaDiskForTesting();
+  c09ActiveROMHash=Ep128EmuC15SHA256::hex(rom);
+  c09GracefulMediaStop=false;
+  Ep128EmuZXRemount::Family saved=c09RememberedMedia.families[f];
+  c09RememberedMedia.families[f].clear(); // consume once; graceful quit records fresh state
+  std::string* paths=f?c09BetaImagePath:c09SpeccyImagePath;
+  bool* protect=f?c09BetaWriteProtect:c09SpeccyWriteProtect;
+  for(unsigned n=0;n<4;++n) { paths[n].clear(); protect[n]=false; }
+  if(f==0) {speccyDOSMountedSDDPath.clear();speccyDOSWriteProtect=false;}
+  else betaDiskWriteProtect=false;
+  if(!Ep128EmuZXRemount::compatibleROM(saved,f,c09ActiveROMHash)) return warnings;
+  const bool betaRW=f==1 && Ep128EmuBetaTrial::writableROMApproved(rom);
+  for(unsigned n=0;n<4;++n) {
+    if(!Ep128EmuZXRemount::restore(saved.slots[n],f,n,sp,bd,betaRW,paths,warnings)) continue;
+    paths[n]=saved.slots[n].path;
+    protect[n]=sp?sp->getDrive(n).getIsWriteProtected():bd->isWriteProtected(n);
+    if(n==0) {
+      if(sp) {speccyDOSMountedSDDPath=paths[n];speccyDOSWriteProtect=protect[n];}
+      else betaDiskWriteProtect=protect[n];
+    }
+  }
+#endif
+  return warnings;
 }
 
 void Ep128EmuGUI::menuCallback_File_Quit(Fl_Widget *o, void *v)
 {
   (void) o;
   Ep128EmuGUI&  gui_ = *(reinterpret_cast<Ep128EmuGUI *>(v));
+  // Close/cancel the native chooser before tearing down its owner.
+  if(gui_.nativePickerGate.busy()) return;
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
   if(c09DiskPanelOpen && c09DiskPanelOwner==&gui_) {
     if(!c09PendingQuit) {
       c09PendingQuit=true;
-      // Stop accepting C09 actions and unwind the temporary widget callbacks
-      // before requesting the worker exit or checking writable media.
-      gui_.diskConfigWindow->window->hide();
+      // Restore temporary widget callbacks before requesting worker exit.
+
+      gui_.c09DiskPanelClose_(false);
       Fl::add_timeout(0.02,c10DeferredQuitAfterPanel,&gui_);
     }
     return;
@@ -6839,6 +7154,7 @@ void Ep128EmuGUI::menuCallback_File_Quit(Fl_Widget *o, void *v)
 
 void Ep128EmuGUI::requestMachineRestart(int machineType)
 {
+  if(nativePickerGate.busy()) return;
   try {
     if (!checkWritableSDDBeforeShutdown())
       return;
@@ -6852,13 +7168,11 @@ void Ep128EmuGUI::requestMachineRestart(int machineType)
   restartLoadFileName.clear();
   try {
     vmThread.quit(false);
-    // Machine replacement is processed only AFTER the current FLTK
-    // callback returns to the emulator's main event loop. Spectrum's
-    // modeless disk panel has a nested Fl::wait() and must unwind NOW.
-    // Do not disturb the accepted EP/CPC/TVC disk configuration path.
-    if (typeid(vm)==typeid(ZX128::ZX128VM) &&
-        diskConfigWindow && diskConfigWindow->shown())
-      diskConfigWindow->window->hide();
+    // Release temporary callbacks before destroying the old VM or GUI.
+
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+    if(typeid(vm)==typeid(ZX128::ZX128VM))c09DiskPanelClose_(false);
+#endif
   }
   catch (std::exception& e) {
     restartMachineType = -1;
@@ -6869,6 +7183,7 @@ void Ep128EmuGUI::requestMachineRestart(int machineType)
 void Ep128EmuGUI::requestMachineRestartAndLoad(
     int machineType, int loadType, const std::string& fileName)
 {
+  if(nativePickerGate.busy()) return;
   try {
     if (!checkWritableSDDBeforeShutdown())
       return;
@@ -6882,13 +7197,11 @@ void Ep128EmuGUI::requestMachineRestartAndLoad(
   restartLoadFileName = fileName;
   try {
     vmThread.quit(false);
-    // Machine replacement is processed only AFTER the current FLTK
-    // callback returns to the emulator's main event loop. Spectrum's
-    // modeless disk panel has a nested Fl::wait() and must unwind NOW.
-    // Do not disturb the accepted EP/CPC/TVC disk configuration path.
-    if (typeid(vm)==typeid(ZX128::ZX128VM) &&
-        diskConfigWindow && diskConfigWindow->shown())
-      diskConfigWindow->window->hide();
+    // Release temporary callbacks before destroying the old VM or GUI.
+
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+    if(typeid(vm)==typeid(ZX128::ZX128VM))c09DiskPanelClose_(false);
+#endif
   }
   catch (std::exception& e) {
     restartMachineType = -1;
@@ -7211,15 +7524,15 @@ void Ep128EmuGUI::menuCallback_Machine_Speed_400(Fl_Widget *o, void *v)
 }
 
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
-// C09 GUI-only controller lifecycle revision. Increment on successful firmware
-// installation/removal so an ALREADY OPEN modeless Disk configuration dialog
-// can rebuild its four drive actions immediately. This is GUI-thread-owned.
+// The GUI thread owns controller lifecycle revisions for open disk dialogs.
+
+
 namespace {
   unsigned c09ZXDiskControllerGeneration=0;
-  // Do not confuse FLTK widget focus with the native window key state.
-  // ROM disable is a user-initiated action. It is safe to bring the emulator
-  // back only after any informational dialog has closed and after the C09
-  // modeless window has been rebuilt (which otherwise reclaims focus).
+
+
+
+
   static void c09RestoreEmulatorFocusAfterROMDisable(
       Fl_Window *mainWindow,Fl_Window *displayWindow)
   {
@@ -7234,11 +7547,12 @@ namespace {
     displayWindow->take_focus();
   }
 }
-// EF07H: optional bundled ROMs are resolved relative to the running .app.
-// Original external ROM chooser remains for future firmware experiments.
-// All device changes happen under the existing VM thread lock.
+
+
+
 void Ep128EmuGUI::enableSpeccyDOSROM(const std::vector<uint8_t>& rom)
 {
+  std::string remountWarnings;
   if (!lockVMThread())
     throw std::runtime_error("SpeccyDOS: VM is busy; please retry");
   try {
@@ -7251,18 +7565,18 @@ void Ep128EmuGUI::enableSpeccyDOSROM(const std::vector<uint8_t>& rom)
                                "before loading another");
     if (!zx.installSpeccyDOSFirmware(rom))
       throw std::runtime_error("SpeccyDOS: invalid 8K ROM firmware");
+    remountWarnings=restoreRememberedZXMedia(0U,rom);
     vmThread.clearRewindHistory();
   }
   catch (...) {unlockVMThread();throw;}
   unlockVMThread();
   ++c09ZXDiskControllerGeneration;
-  speccyDOSMountedSDDPath.clear();
-  for(unsigned n=0;n<4;++n)c09SpeccyImagePath[n].clear();
   updateDisplay_windowTitle();
   updateMenu();
+  if(!remountWarnings.empty()) errorMessage(remountWarnings.c_str());
   if (showInformationalDialogs)
     fl_message("SpeccyDOS ROM enabled; Spectrum cold-reset complete.\n"
-             "Load an SDD when ready. Snapshot/rewind remain disabled\n"
+             "Saved disks are restored for compatible ROMs if unchanged. Snapshot/rewind remain disabled\n"
              "while the expansion is active.");
 }
 
@@ -7301,9 +7615,9 @@ void Ep128EmuGUI::menuCallback_Machine_SpeccyDOSDisk(Fl_Widget *o, void *v)
   Ep128EmuGUI& g=*(reinterpret_cast<Ep128EmuGUI *>(v));
   try {
     std::string path;
-    if (!g.browseFile(path,g.diskImageDirectory,"SpeccyDOS SDD images\t*.sdd",
-                      Fl_Native_File_Chooser::BROWSE_FILE,
-                      "Insert existing SDD into drive A")) return;
+    if (!g.browseDiskImage(path, Ep128EmuDiskFolderHistory::SpeccyDOS, 0U,
+                           "SpeccyDOS SDD images\t*.sdd",
+                           "Insert existing SDD into drive A")) return;
     if (!g.lockVMThread())
       throw std::runtime_error("SpeccyDOS: VM is busy; please retry");
     try {
@@ -7391,6 +7705,10 @@ void Ep128EmuGUI::menuCallback_Machine_SpeccyDOSDisable(Fl_Widget *o, void *v)
         for (unsigned n=0;n<4;++n)
           if (!zx.getSpeccyDOSForTesting()->getDrive(n).syncNativeSDD())
             throw std::runtime_error("SpeccyDOS: SDD write/sync failed; disable cancelled");
+      if (zx.getSpeccyDOSForTesting())
+        g.c09RememberedMedia.families[0]=Ep128EmuZXRemount::captureFamily(
+            0U,g.c09ActiveROMHash,zx.getSpeccyDOSForTesting(),0,
+            g.c09SpeccyImagePath,g.speccyDOSMountedSDDPath);
       zx.removeSpeccyDOS();
       g.vmThread.clearRewindHistory();
     }
@@ -7399,6 +7717,7 @@ void Ep128EmuGUI::menuCallback_Machine_SpeccyDOSDisable(Fl_Widget *o, void *v)
     ++c09ZXDiskControllerGeneration;
     g.speccyDOSMountedSDDPath.clear();
     for (unsigned n=0;n<4;++n) g.c09SpeccyImagePath[n].clear();
+    g.c09ActiveROMHash.clear();
     g.updateDisplay_windowTitle();
     g.updateMenu();
     if (g.showInformationalDialogs)
@@ -7412,10 +7731,11 @@ void Ep128EmuGUI::menuCallback_Machine_SpeccyDOSDisable(Fl_Widget *o, void *v)
   }
   catch (std::exception& e) {g.errorMessage(e.what());}
 }
-// EF08K: private, external-only Beta Disk. The VM owns the controller and
-// original host firmware bytes; the GUI owns only an unlinkable trial copy.
+
+
 void Ep128EmuGUI::enableBetaDiskROM(const std::vector<uint8_t>& rom)
 {
+  std::string remountWarnings;
   if (!lockVMThread())
     throw std::runtime_error("Beta Disk: VM is busy; please retry");
   try {
@@ -7426,6 +7746,7 @@ void Ep128EmuGUI::enableBetaDiskROM(const std::vector<uint8_t>& rom)
       throw std::runtime_error("Beta Disk: disable the existing ROM before loading another");
     if (!zx.installBetaDiskFirmware(rom))
       throw std::runtime_error("Beta Disk: invalid 16K firmware or conflicting expansion");
+    remountWarnings=restoreRememberedZXMedia(1U,rom);
     vmThread.clearRewindHistory();
   }
   catch (...) {unlockVMThread();throw;}
@@ -7433,9 +7754,10 @@ void Ep128EmuGUI::enableBetaDiskROM(const std::vector<uint8_t>& rom)
   ++c09ZXDiskControllerGeneration;
   updateDisplay_windowTitle();
   updateMenu();
+  if(!remountWarnings.empty()) errorMessage(remountWarnings.c_str());
   if (showInformationalDialogs)
     fl_message("Beta Disk enabled; Spectrum cold reset complete.\n"
-             "Insert a read-only TRD in drive A, then enter TR-DOS.\n"
+             "Saved disks are restored for compatible ROMs if unchanged; enter TR-DOS when ready.\n"
              "Snapshots, demos and rewind are unavailable while active.");
 }
 
@@ -7643,9 +7965,9 @@ void Ep128EmuGUI::menuCallback_Machine_BetaDiskTRD(Fl_Widget *o, void *v)
     if (g.betaDOSInputStep>=0 || g.archiveAutoRunPhase>=0)
       throw std::runtime_error("Beta Disk: wait for pending keyboard action");
     std::string path;
-    if (!g.browseFile(path,g.diskImageDirectory,"TR-DOS images\t*.trd",
-                      Fl_Native_File_Chooser::BROWSE_FILE,
-                      "Insert existing TRD into drive A")) return;
+    if (!g.browseDiskImage(path, Ep128EmuDiskFolderHistory::TRDOS, 0U,
+                           "TR-DOS images\t*.trd",
+                           "Insert existing TRD into drive A")) return;
     if (!g.lockVMThread())
       throw std::runtime_error("Beta Disk: VM is busy; please retry");
     try {
@@ -7746,6 +8068,9 @@ void Ep128EmuGUI::menuCallback_Machine_BetaDiskDisable(Fl_Widget *o, void *v)
       ZX128::BetaDiskBus *beta=zx.getBetaDiskForTesting();
       if (!beta->syncWritableCopy())
         throw std::runtime_error("Beta Disk: TRD sync failed; disable cancelled");
+      g.c09RememberedMedia.families[1]=Ep128EmuZXRemount::captureFamily(
+          1U,g.c09ActiveROMHash,0,beta,g.c09BetaImagePath,
+          g.speccyDOSMountedSDDPath);
       for (unsigned n=0;n<4;++n) beta->ejectReadOnly(n);
       zx.removeBetaDisk();  // all four writable media durably ejected
       g.vmThread.clearRewindHistory();
@@ -7756,6 +8081,7 @@ void Ep128EmuGUI::menuCallback_Machine_BetaDiskDisable(Fl_Widget *o, void *v)
     Ep128EmuBetaTrial::removeTemporary(g.betaDiskTemporaryDiskFile);
     g.betaDiskTemporaryDiskFile.clear();
     for (unsigned n=0;n<4;++n) g.c09BetaImagePath[n].clear();
+    g.c09ActiveROMHash.clear();
     g.updateDisplay_windowTitle();
     g.updateMenu();
     if (g.showInformationalDialogs)
@@ -7876,7 +8202,8 @@ void Ep128EmuGUI::pollPrinterOutput()
   // FileIO/TASMON F1 invokes the native chooser FROM the VM thread. The
   // VM cannot acknowledge a second GUI-side lock until that picker returns.
   // Keep captured printer data queued and resume polling immediately after.
-  if (exitFlag || guestFileIOPickerActive.load(std::memory_order_acquire) ||
+  if (exitFlag || nativePickerGate.busy() ||
+      guestFileIOPickerActive.load(std::memory_order_acquire) ||
       typeid(vm) != typeid(Ep128::Ep128VM) || !printerCaptureEnabled)
     return;
   // The guest FileIO callback can enter its native chooser AFTER the atomic
@@ -8233,6 +8560,56 @@ void Ep128EmuGUI::menuCallback_Machine_TapeClose(Fl_Widget *o, void *v)
   catch (std::exception& e) {
     gui_.errorMessage(e.what());
   }
+}
+
+void Ep128EmuGUI::menuCallback_Machine_NMI(Fl_Widget *o, void *v)
+{
+  (void) o;
+  Ep128EmuGUI& g = *(reinterpret_cast<Ep128EmuGUI *>(v));
+  if (typeid(g.vm) != typeid(ZX128::ZX128VM))
+    return;
+  try {
+    if (g.betaDOSInputStep >= 0 || g.archiveAutoRunPhase >= 0)
+      throw std::runtime_error("NMI: another automated keyboard sequence is running");
+    if (!g.lockVMThread())
+      return;
+    bool accepted = false;
+    try {
+      accepted = static_cast<ZX128::ZX128VM&>(g.vm).requestNMI();
+      if (accepted)
+        g.vmThread.clearRewindHistoryLocked();
+    }
+    catch (...) { g.unlockVMThread(); throw; }
+    g.unlockVMThread();
+    if (!accepted)
+      g.errorMessage("NMI: demo active or NMI already pending");
+  }
+  catch (std::exception& e) { g.errorMessage(e.what()); }
+}
+
+void Ep128EmuGUI::menuCallback_Machine_DiskMagic(Fl_Widget *o, void *v)
+{
+  (void) o;
+  Ep128EmuGUI& g = *(reinterpret_cast<Ep128EmuGUI *>(v));
+  if (typeid(g.vm) != typeid(ZX128::ZX128VM))
+    return;
+  try {
+    if (g.betaDOSInputStep >= 0 || g.archiveAutoRunPhase >= 0)
+      throw std::runtime_error("Magic: another automated keyboard sequence is running");
+    if (!g.lockVMThread())
+      return;
+    bool accepted = false;
+    try {
+      accepted = static_cast<ZX128::ZX128VM&>(g.vm).requestDiskMagic();
+      if (accepted)
+        g.vmThread.clearRewindHistoryLocked();
+    }
+    catch (...) { g.unlockVMThread(); throw; }
+    g.unlockVMThread();
+    if (!accepted)
+      g.errorMessage("Magic: disk interface disabled, demo active or NMI already pending");
+  }
+  catch (std::exception& e) { g.errorMessage(e.what()); }
 }
 
 void Ep128EmuGUI::menuCallback_Machine_Reset(Fl_Widget *o, void *v)
@@ -8907,9 +9284,9 @@ void Ep128EmuGUI::menuCallback_Options_FloppyRpl(Fl_Widget *o, void *v)
   }
 }
 
-// One actual FLTK Disk configuration form for Enterprise, Spectrum, CPC and TVC.
-// ZX temporarily binds its existing row widgets to C09 callbacks; no second
-// painted dialog or redirected legacy disk configuration is involved.
+
+
+
 namespace {
   static void c09SharedWindowClose(Fl_Widget *w,void *) { w->hide(); }
   class C09SharedDiskWindow {
@@ -8936,11 +9313,11 @@ namespace {
         originalModal(w.modal()),originalNonModal(w.non_modal() && !w.modal()) {
       d.updateWindow(); // Snapshot genuine legacy fields before ZX presentation.
       w.callback(c09SharedWindowClose);
-      // C14: FLTK NON_MODAL is always-on-top, even while the emulator has
-      // keyboard focus. The nested C09 event pump already keeps this form
-      // responsive, so use NORMAL (neither modal nor non-modal) stacking.
-      // This matches the EP/CPC/TVC disk window and lets the native window
-      // manager raise whichever window the user selects on Mac and Windows.
+
+
+
+
+
       w.clear_modal_states();
       w.begin(); // Only guest-selected and TR-DOS footer controls are added.
     }
@@ -8989,7 +9366,7 @@ namespace {
     C09SharedDiskWindow& operator=(const C09SharedDiskWindow&) = delete;
   };
 }
-// C09 four-row Spectrum manager, isolated from Enterprise floppy configuration.
+
 #include "c09_disk_file_identity.hpp"
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
 namespace {
@@ -8999,82 +9376,91 @@ namespace {
     int action,slot;
     Fl_Window *window;
     Ep128EmuGUI *gui;
-    std::string *imageDirectory;
+
     bool speccy;
     std::string insertPath;
   };
   struct C09ZXDiskButton {C09ZXDiskSelection *sel;int action,slot;};
-  static void c09ZXDiskButtonClick(Fl_Widget*,void *data) {
-    C09ZXDiskButton *b=static_cast<C09ZXDiskButton*>(data);
-    C09ZXDiskSelection& selection=*b->sel;
-    if(b->action==C09Insert) {
-      // C11: the original callback hid the entire modeless disk panel
-      // BEFORE opening the native file picker. Leave it visible behind
-      // the picker, and keep it open if the user cancels. Only unwind the
-      // temporary C09 widgets after the picker has accepted an image.
-      char title[100];
-      std::snprintf(title,sizeof(title),"Insert %s into drive %c",
-          selection.speccy?"SDD":"TRD",
-          selection.speccy?char('0'+b->slot):char('A'+b->slot));
-      std::string path;
-      try {
-        if(!selection.gui->browseFile(path,*selection.imageDirectory,
-            selection.speccy?"SpeccyDOS SDD images\t*.sdd":"TR-DOS TRD images\t*.trd",
-            Fl_Native_File_Chooser::BROWSE_FILE,title))
-          return; // Cancel or native-picker error: panel remains open.
+
+
+
+  static uint64_t c09SessionSequence=0;
+  struct C09ZXDiskSession {
+    Ep128EmuGUI *gui;
+    Ep128EmuGUI_DiskConfigWindow *dialog;
+    Fl_Window *window;
+    C09SharedDiskWindow *shell;
+    C09ZXDiskSelection chosen;
+    C09ZXDiskButton buttons[15];
+    unsigned controllerGeneration, selectedDrive;
+    bool speccy,beta,active,lastInputReady;
+    uint64_t sessionToken;
+    bool pending,actionBusy,refreshPending;
+    Fl_Button *enterButton,*autoButton;
+    bool mounted[4],canProtect[4];
+    std::string paths[4];
+    Fl_Button *inserts[4],*ejects[4],*protects[4];
+    Fl_Box *guest;
+    C09ZXDiskSession(Ep128EmuGUI& owner)
+      :gui(&owner),dialog(0),window(0),shell(0),
+       controllerGeneration(0),selectedDrive(0),
+       speccy(false),beta(false),active(false),lastInputReady(false),
+       sessionToken(++c09SessionSequence),pending(false),actionBusy(false),
+       refreshPending(false),enterButton(0),autoButton(0),guest(0) {
+      chosen.action=C09Close;
+      chosen.slot=0;
+      chosen.window=0;
+      chosen.gui=&owner;
+      chosen.speccy=false;
+      for(unsigned n=0;n<4U;++n) {
+        mounted[n]=false;canProtect[n]=false;
+        inserts[n]=ejects[n]=protects[n]=0;
       }
-      catch(const std::exception& e) {
-        selection.gui->errorMessage(e.what());
-        return;
-      }
-      if(path.empty())return;
-      selection.insertPath.swap(path);
     }
-    selection.action=b->action;
-    selection.slot=b->slot;
-    selection.window->hide();
+    ~C09ZXDiskSession() { delete shell; }
+    C09ZXDiskSession(const C09ZXDiskSession&) = delete;
+    C09ZXDiskSession& operator=(const C09ZXDiskSession&) = delete;
+  };
+  static C09ZXDiskSession *c09ZXDiskSession=0;
+
+  static void c09ZXDiskButtonClick(Fl_Widget*,void *data) {
+    C09ZXDiskSession *st=c09ZXDiskSession;
+    if(!st || st->pending || st->actionBusy) return;
+    C09ZXDiskButton *b=static_cast<C09ZXDiskButton*>(data);
+    if(!b || b->sel!=&st->chosen) return;
+    // Queue the action only. No native modal call may retain references
+    // to callback data or temporary row widgets across nested events.
+    st->chosen.action=b->action;
+    st->chosen.slot=b->slot;
+    st->chosen.insertPath.clear();
+    if(b->action==C09Close) st->window->hide();
+    else st->pending=true;
   }
 }
+#endif
+
+#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
+// The Spectrum controller uses the original FLTK disk dialog and owns only
+// temporary widget state. Unlike the former nested callback, it is truly async.
+# include "c09_four_drive_dialog.inc"
 #endif
 
 void Ep128EmuGUI::menuCallback_Options_FloppyCfg(Fl_Widget *o,void *v)
 {
   (void)o;
   Ep128EmuGUI& g=*(reinterpret_cast<Ep128EmuGUI*>(v));
-  // Alt+D can be pressed again while the Spectrum disk panel is open.
-  // Never re-enter its FLTK wait loop or take a second GUI state snapshot.
-  // C15: Spectrum disk panel uses the same normal FLTK window on all hosts.
-#if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
-  if(c09DiskPanelOpen) {
-    if(g.diskConfigWindow->shown())
-      g.diskConfigWindow->window->show();
-    return;
-  }
-#endif
   if(typeid(g.vm)!=typeid(ZX128::ZX128VM)) {
-    g.diskConfigWindow->show(); // EP/CPC/TVC original behavior.
+    g.diskConfigWindow->show(); // Original Enterprise / CPC / TVC path.
     return;
   }
 #if defined(__APPLE__) || defined(WIN32) || defined(__linux__)
-  struct C09PanelReentryGuard {
-    bool& open;
-    Ep128EmuGUI& gui;
-    explicit C09PanelReentryGuard(bool& value,Ep128EmuGUI& owner)
-      :open(value),gui(owner) {
-      open=true;
-      c09DiskPanelOwner=&gui;
-    }
-    ~C09PanelReentryGuard() {
-      open=false;
-      c09DiskPanelOwner=nullptr;
-      // After closing the disk form, restore native macOS key-window AND
-      // FLTK keyboard focus, not merely the latter. Do not raise it when
-      // a shutdown/machine switch/modal prompt owns focus instead.
-      if(!c09PendingQuit && gui.getRestartMachineType()<0)
-        c09RestoreEmulatorFocusAfterROMDisable(gui.mainWindow,gui.emulatorWindow);
-    }
-  } c09PanelGuard(c09DiskPanelOpen,g);
-# include "c09_four_drive_dialog.inc"
+  if(c09ZXDiskSession) {
+    if(c09ZXDiskSession->gui==&g && c09ZXDiskSession->window &&
+       c09ZXDiskSession->window->shown())
+      c09ZXDiskSession->window->show();
+    return;
+  }
+  g.c09DiskPanelOpen_(false);
 #else
   fl_message("Spectrum disk manager unavailable on this unsupported host platform");
 #endif
@@ -9131,6 +9517,7 @@ void Ep128EmuGUI::menuCallback_Options_FileIODir(Fl_Widget *o, void *v)
       if (gui_.archiveTemporaryConfigActive)
         gui_.rollbackArchiveTemporaryConfiguration();
       cv = tmp;
+      gui_.config.fileioSettingsChanged = true;
       gui_.finishArchiveFileIOOverride(false, false);
     }
   }

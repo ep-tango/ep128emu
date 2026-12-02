@@ -4,10 +4,10 @@
 #include <stdint.h>
 
 namespace Ep128EmuArchiveAutoRun {
-  // The macOS T081 headless reference used 50 ms down + 50 ms up.
-  // Four completed 50-Hz video frames provide 80 ms per state,
-  // independent of FLTK's host-side timer resolution and CPU scheduling.
+  // Four completed 50-Hz frames provide 80 ms per key state,
+  // independent of host timer resolution and scheduling.
   // FrameSequenceNumber is monotonic across the emulation session.
+
   inline bool keyPhaseElapsed(uint64_t current, uint64_t start) {
     return (current - start) >= 4ULL;
   }

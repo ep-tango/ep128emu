@@ -113,6 +113,9 @@ namespace Ep128ImgConv {
         return 0;
       return size_t(p[0] - buf);
     }
+    int getPixelWidth() const;
+    int getPixelHeight() const;
+    unsigned char getPixelColor(long xc, long yc) const;
     void setBorderColor(int c);
     void setFixBias(long yc, int c);
     void setPaletteColor(long yc, int n, int c);
@@ -209,6 +212,9 @@ namespace Ep128ImgConv {
     IndexedImage& operator=(const IndexedImage& r);
     void clear(int c = 0);
     void resize(int w, int h);
+    int getPixelWidth() const;
+    int getPixelHeight() const;
+    unsigned char getPixelColor(long xc, long yc) const;
     void setBorderColor(int c);
     inline unsigned char * operator[](long yc)
     {

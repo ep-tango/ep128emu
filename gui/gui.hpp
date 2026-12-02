@@ -62,6 +62,9 @@ class Ep128EmuGUIMonitor;
 class Ep128EmuGUI_LuaScript;
 class Ep128EmuGUI_ScrollableOutput;
 
+#include "drive_folder_history.hpp"
+#include "zx_disk_remount.hpp"
+#include "native_picker_gate.hpp"
 #include "debugger.hpp"
 #include "shortcut_cfg.hpp"
 #include <atomic>

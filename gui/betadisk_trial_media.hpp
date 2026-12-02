@@ -1,5 +1,5 @@
-// EF08K: macOS Beta Disk optional external ROM and private read-only TRD media.
-// No firmware bytes or user source files become part of the application.
+
+
 #ifndef EP128EMU_BETADISK_TRIAL_MEDIA_HPP
 #define EP128EMU_BETADISK_TRIAL_MEDIA_HPP
 #if defined(__APPLE__) || defined(__linux__)
@@ -92,10 +92,10 @@ inline StagedTRD stageTRDReadOnly(const std::string& source) {
   return result;
 }
 
-// 0.26 trial: persistent, *user-named* writable TRD work copy. This stage
-// does not enable FDC writes; that requires its own transaction/error QA.
 // Never open or modify the input image in write mode.
-// Existing, user-selected .TRD: no intermediate file or mandatory backup.
+// Existing user-selected TRD images need no intermediate file.
+
+
 inline StagedTRD inspectTRDWritableExisting(const std::string& filename) {
   const std::vector<uint8_t> bytes=readExactRegularFile(filename,655361);
   StagedTRD out;
@@ -221,9 +221,9 @@ inline StagedTRD stageTRDReadOnly(const std::string& source) {
   return result;
 }
 
-// 0.26 trial: persistent, user-named writable TRD work copy; never opens
-// input writable and never replaces an existing destination.
-// Existing, user-selected .TRD: no intermediate file or mandatory backup.
+// Never open the input writable or replace an existing destination.
+
+
 inline StagedTRD inspectTRDWritableExisting(const std::string& filename) {
   const std::vector<uint8_t> bytes=readExactRegularFile(filename,655361);
   StagedTRD out;

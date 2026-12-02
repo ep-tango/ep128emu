@@ -22,6 +22,7 @@
 
 #include "epimgconv.hpp"
 #include "imgwrite.hpp"
+#include "pngwrite.hpp"
 #include "compress.hpp"
 #include "decompm2.hpp"
 #include "system.hpp"
@@ -947,6 +948,28 @@ namespace Ep128ImgConv {
       if (std::fputc(buf[i], f) == EOF)
         throw Ep128Emu::Exception("error writing output file");
     }
+    return true;
+  }
+
+  bool writeEPImageAsPNG(const char *fileName, const ImageData& imgData)
+  {
+    int width = imgData.getPixelWidth();
+    int height = imgData.getPixelHeight();
+    // PNG indices are EP hardware colour codes, including line palette/FIXBIAS.
+    std::vector<unsigned char> pixels(768 + size_t(width) * size_t(height));
+    for (int c = 0; c < 256; c++) {
+      int red, green, blue;
+      convertEPColorToRGB(c, red, green, blue);
+      pixels[size_t(c) * 3] = (unsigned char) ((red * 255 + 3) / 7);
+      pixels[size_t(c) * 3 + 1] = (unsigned char) ((green * 255 + 3) / 7);
+      pixels[size_t(c) * 3 + 2] = (unsigned char) ((blue * 255 + 1) / 3);
+    }
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++)
+        pixels[768 + size_t(y) * size_t(width) + size_t(x)] =
+            imgData.getPixelColor(x, y);
+    }
+    Ep128Emu::writePNGImage(fileName, &pixels.front(), width, height, 256, false);
     return true;
   }
 

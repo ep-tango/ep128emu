@@ -31,8 +31,8 @@ namespace Ep128Emu {
 
   inline const char *nickLPTVideoModeName(uint8_t mode) {
     static const char *const names[8] = {
-      "VSYNC", "PIXEL", "LPIXEL", "CH256", "CH128", "CH64",
-      "INVALID", "INVALID"
+      "VSYNC", "PIXEL", "ATTRIBUTE", "CH256", "CH128", "CH64",
+      "INVALID", "LPIXEL"
     };
     return names[mode & 7];
   }

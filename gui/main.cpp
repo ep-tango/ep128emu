@@ -47,7 +47,7 @@ extern char **environ;
 #  include <windows.h>
 #  include "win_trial_paths.hpp"
 #  include "rom_archive_catalog.hpp"
-#  include "gl_compatibility_probe_win.hpp" // GL222: host-only pre-VM probe
+#  include "gl_compatibility_probe_win.hpp"
 #else
 #  include <dirent.h>
 #  ifndef DISABLE_OPENGL_DISPLAY
@@ -199,9 +199,9 @@ static bool restartAsWindowsMachine(int machineType, int loadType,
 // ROM files, and external system files are never modified without approval.
 bool ep128emuOfferWindowsROMDownload();
 
-// T004: Migrate only provably missing paths from known historical trial
-// installations. Never rewrite existing user files or a custom location.
-// The original binary config is backed up before any automatic correction.
+// Migrate only provably missing paths from known obsolete installations.
+// Never rewrite existing user files or custom locations.
+// Back up the original binary configuration before correction.
 static bool repairKnownWindowsTrialConfiguration(
     Ep128Emu::EmulatorConfiguration& cfg,
     int machineType, const char *configFileName,

@@ -21,6 +21,10 @@
 #include "system.hpp"
 #include "vm.hpp"
 #include "vmthread.hpp"
+#include "zx128vm.hpp"
+#include "cpc464vm.hpp"
+#include "tvc64vm.hpp"
+#include <typeinfo>
 #include "fileio.hpp"
 #include <cstring>
 
@@ -41,6 +45,25 @@ static void dummyErrorCallback(void *userData_, const char *msg)
 }
 
 namespace Ep128Emu {
+
+  // Called on the VM thread only: the GUI receives an existing atomic reason,
+  // never reads live FDC/ROM pointers unsynchronized. This does NOT change
+  // support or the correctness barriers of any rewind/restore path.
+  static unsigned int rewindStatusBlockedReason_(VirtualMachine& machine)
+  {
+    unsigned int reason = machine.getRewindUnavailableReason();
+    if (reason != 0U)
+      return reason;
+    if (typeid(machine) == typeid(ZX128::ZX128VM)) {
+      const ZX128::ZX128VM& zx = static_cast<const ZX128::ZX128VM&>(machine);
+      if (zx.getSpeccyDOSForTesting()) return 8U;
+      if (zx.getBetaDiskForTesting()) return 9U;
+      return 11U;  // ZX host tape or other non-snapshot external I/O
+    }
+    if (typeid(machine) == typeid(CPC464::CPC464VM)) return 10U;
+    if (typeid(machine) == typeid(TVC64::TVC64VM)) return 12U;
+    return 5U; // Enterprise external media / 2DFX owner
+  }
 
   VMThread::VMThread(VirtualMachine& vm_, void *userData_)
     : vm(vm_),
@@ -93,6 +116,7 @@ namespace Ep128Emu {
       rewindInputReconcilePending(false)
   {
     vmStatus.isRecordingDemo = false;
+    demoRecordingPending = false;
     vmStatus.isPlayingDemo = false;
     vmStatus.tapeReadOnly = true;
     vmStatus.tapePosition = -1.0;
@@ -127,6 +151,7 @@ namespace Ep128Emu {
       errorFlag = true;
     }
     vmStatus.isRecordingDemo = false;
+    demoRecordingPending = false;
     vmStatus.isPlayingDemo = false;
     try {
       vm.setTapeFileName(std::string(""));
@@ -335,7 +360,8 @@ namespace Ep128Emu {
   size_t VMThread::rewindEstimatedAllocatedBytes_() const
   {
     // Rewind-retained heap estimate, not whole-process RSS.
-    return rewindDeltaAllocatedBytes + rewindCurrentState.capacity()
+    return vm.getRewindDeviceMemoryUsage()
+           + rewindDeltaAllocatedBytes + rewindCurrentState.capacity()
            + rewindCurrentRuntimeState.machineData.capacity()
            + rewindDisplayAllocatedBytes_(rewindCurrentDisplayState)
            + rewindCaptureFile.getBufferAllocatedCapacity()
@@ -359,7 +385,8 @@ namespace Ep128Emu {
     // Payload size only; allocated vector capacity, container overhead
     // and transient copies are not represented. This is NOT process RSS.
     rewindBufferUsageBytes =
-        rewindHistoryBytes + rewindCurrentState.size()
+        vm.getRewindDeviceMemoryUsage()
+        + rewindHistoryBytes + rewindCurrentState.size()
         + rewindCurrentRuntimeState.machineData.size()
         + rewindDisplayPayloadBytes_(rewindCurrentDisplayState);
     rewindAllocatedUsageBytes = rewindEstimatedAllocatedBytes_();
@@ -379,6 +406,14 @@ namespace Ep128Emu {
       rewindDeltaAllocatedBytes -=
           rewindDeltaCapacity_(rewindHistory.front());
       rewindHistory.pop_front();
+    }
+    // A heavily rewritten card may not fit even the minimum anchor set.
+    // Do not retain an unusable over-budget 2DFX timeline while running.
+    if (rewindForwardHistory.empty() &&
+        rewindCurrentRuntimeState.deviceState &&
+        rewindEstimatedAllocatedBytes_() > rewindHistoryLimitBytes) {
+      rewindClearHistory_();
+      return;
     }
     rewindFramesAvailable =
         (rewindHistory.size() > 2 ? rewindHistory.size() - 2 : 0);
@@ -507,13 +542,14 @@ namespace Ep128Emu {
         || rewindDemoGuardActive)
       return;
 
-    if (vm.getIsRecordingDemo() || vm.getIsPlayingDemo()) {
+    if (vm.getIsRecordingDemo() || vm.getIsDemoRecordingPending() ||
+        vm.getIsPlayingDemo()) {
       rewindClearHistory_();
       return;
     }
 
     rewindCaptureFile.resetForReuse();
-    vm.saveState(rewindCaptureFile);
+    vm.saveRewindState(rewindCaptureFile);
     const size_t stateSize = rewindCaptureFile.getBufferDataSize();
     const unsigned char *stateData = rewindCaptureFile.getBufferData();
     VideoDisplay::RewindState displayState;
@@ -569,8 +605,10 @@ namespace Ep128Emu {
     rewindTrimToLimit_();
   }
 
-  bool VMThread::rewindRestorePreviousFrame_(bool renderFrame)
+  bool VMThread::rewindRestorePreviousFrameImpl_(bool renderFrame)
   {
+    if (vm.getIsDemoRecordingPending())
+      vm.stopDemo();
     if (rewindHistory.size() < 3 || rewindCurrentState.empty())
       return false;
     // Always revalidate the actual IMG path and write epoch immediately
@@ -581,7 +619,7 @@ namespace Ep128Emu {
     if (liveEpoch != rewindLastHostIOEpoch || !mediaSafe ||
         vm.getIsRecordingDemo() || vm.getIsPlayingDemo()) {
       rewindBlockedReason = (mediaSafe ? 0U
-                                  : vm.getRewindUnavailableReason());
+                                  : rewindStatusBlockedReason_(vm));
       rewindClearHistory_();
       return false;
     }
@@ -652,8 +690,9 @@ namespace Ep128Emu {
       rewindInputReconcilePending = true;
       return true;
     }
-    if (targetRuntimeState.machineData.size() > 14U &&
-        targetRuntimeState.machineData[0] == 3U) {
+    if (targetRuntimeState.deviceState ||
+        (targetRuntimeState.machineData.size() > 14U &&
+         targetRuntimeState.machineData[0] == 3U)) {
       if (!targetDisplayState.valid || targetDisplayState.frameData.empty()
           || !vm.canRestoreRewindRuntimeState(targetRuntimeState)) {
         rewindClearHistory_();
@@ -711,11 +750,9 @@ namespace Ep128Emu {
     vm.setEnableAudioOutput(false);
     try {
       rewindLoadState_(renderState);
-      if (renderRuntimeState.valid)
-        (void) vm.restoreRewindRuntimeState(renderRuntimeState);
-      if (renderDisplayState.valid)
-        (void) vm.getVideoDisplay().restoreRewindState(renderDisplayState,
-                                                       true);
+      if (!vm.restoreRewindRuntimeState(renderRuntimeState) ||
+          !vm.getVideoDisplay().restoreRewindState(renderDisplayState, true))
+        throw Exception("rewind render anchor restore failed");
       vm.setRewindRenderMode(true);
       const uint64_t firstFrame =
           vm.getVideoDisplay().getFrameSequenceNumber();
@@ -744,11 +781,9 @@ namespace Ep128Emu {
 
       vm.setRewindRenderMode(false);
       rewindLoadState_(targetState);
-      if (targetRuntimeState.valid)
-        (void) vm.restoreRewindRuntimeState(targetRuntimeState);
-      if (targetDisplayState.valid)
-        (void) vm.getVideoDisplay().restoreRewindState(targetDisplayState,
-                                                       false);
+      if (!vm.restoreRewindRuntimeState(targetRuntimeState) ||
+          !vm.getVideoDisplay().restoreRewindState(targetDisplayState, false))
+        throw Exception("rewind target restore failed");
       rewindCurrentDisplayState = targetDisplayState;
       rewindCurrentRuntimeState = targetRuntimeState;
     }
@@ -773,8 +808,10 @@ namespace Ep128Emu {
     return true;
   }
 
-  bool VMThread::rewindRestoreNextFrame_(bool renderFrame)
+  bool VMThread::rewindRestoreNextFrameImpl_(bool renderFrame)
   {
+    if (vm.getIsDemoRecordingPending())
+      vm.stopDemo();
     if (rewindForwardHistory.empty() || rewindCurrentState.empty())
       return false;
     // A recorded future is just as sensitive to external host media changes
@@ -784,7 +821,7 @@ namespace Ep128Emu {
     if (liveEpoch != rewindLastHostIOEpoch || !mediaSafe ||
         vm.getIsRecordingDemo() || vm.getIsPlayingDemo()) {
       rewindBlockedReason = (mediaSafe ? 0U
-                                  : vm.getRewindUnavailableReason());
+                                  : rewindStatusBlockedReason_(vm));
       rewindClearHistory_();
       return false;
     }
@@ -853,8 +890,9 @@ namespace Ep128Emu {
       rewindClearHistory_();
       return false;
     }
-    if (fwd.runtimeState.machineData.size() > 14U &&
-        fwd.runtimeState.machineData[0] == 3U) {
+    if (fwd.runtimeState.deviceState ||
+        (fwd.runtimeState.machineData.size() > 14U &&
+         fwd.runtimeState.machineData[0] == 3U)) {
       if (!targetDisplayState.valid || targetDisplayState.frameData.empty()) {
         rewindClearHistory_();
         return false;
@@ -900,12 +938,12 @@ namespace Ep128Emu {
           if (!rewindLoadDisplayDelta_(anchorDisplayState, anchorDelta,
                                        rewindCurrentDisplayState))
             throw Exception("invalid forward render anchor video delta");
+          if (!vm.canRestoreRewindRuntimeState(anchorDelta.runtimeState))
+            throw Exception("forward rewind render anchor unavailable");
           rewindLoadState_(renderState);
-          if (anchorDelta.runtimeState.valid)
-            (void) vm.restoreRewindRuntimeState(anchorDelta.runtimeState);
-          if (anchorDisplayState.valid)
-            (void) vm.getVideoDisplay().restoreRewindState(
-                anchorDisplayState, true);
+          if (!vm.restoreRewindRuntimeState(anchorDelta.runtimeState) ||
+              !vm.getVideoDisplay().restoreRewindState(anchorDisplayState, true))
+            throw Exception("forward rewind render anchor restore failed");
 
           vm.setRewindRenderMode(true);
           uint64_t firstFrame =
@@ -934,10 +972,9 @@ namespace Ep128Emu {
 
       vm.setRewindRenderMode(false);
       rewindLoadState_(targetState);
-      if (fwd.runtimeState.valid)
-        (void) vm.restoreRewindRuntimeState(fwd.runtimeState);
-      if (targetDisplayState.valid)
-        (void) vm.getVideoDisplay().restoreRewindState(targetDisplayState, false);
+      if (!vm.restoreRewindRuntimeState(fwd.runtimeState) ||
+          !vm.getVideoDisplay().restoreRewindState(targetDisplayState, false))
+        throw Exception("forward rewind target restore failed");
     }
     catch (...) {
       vm.setRewindRenderMode(false);
@@ -960,6 +997,87 @@ namespace Ep128Emu {
     // Keep reconciliation pending while browsing recorded future. It is
     // applied only when the user actually branches/resumes live execution.
     return true;
+  }
+
+  bool VMThread::rewindRestorePreviousFrame_(bool renderFrame)
+  {
+    return rewindRestoreFrame_(false, renderFrame);
+  }
+
+  bool VMThread::rewindRestoreNextFrame_(bool renderFrame)
+  {
+    return rewindRestoreFrame_(true, renderFrame);
+  }
+
+  bool VMThread::rewindRestoreFrame_(bool forward, bool renderFrame)
+  {
+    bool (VMThread::*restore)(bool) = forward
+        ? &VMThread::rewindRestoreNextFrameImpl_
+        : &VMThread::rewindRestorePreviousFrameImpl_;
+    if (!renderFrame || rewindCurrentState.empty() ||
+        (forward ? rewindForwardHistory.empty() : rewindHistory.size() < 3) ||
+        !vm.getIsRewindRestoreSupported() || vm.getIsRecordingDemo() ||
+        vm.getIsPlayingDemo() ||
+        vm.getRewindHostIOEpoch() != rewindLastHostIOEpoch)
+      return (this->*restore)(renderFrame);
+
+    // Capture the live VM, not a history entry: queued input or an unrendered
+    // timeline step may have made those states different. No guest cycles run.
+    File checkpoint;
+    VideoDisplay::RewindState displayCheckpoint;
+    VirtualMachine::RewindRuntimeState runtimeCheckpoint;
+    const bool audioWasEnabled = vm.getEnableAudioOutput();
+    bool checkpointReady = false;
+    try {
+      vm.saveRewindState(checkpoint);
+      if (!vm.getRewindRuntimeState(runtimeCheckpoint) ||
+          !runtimeCheckpoint.valid ||
+          !vm.canRestoreRewindRuntimeState(runtimeCheckpoint) ||
+          !vm.getVideoDisplay().getRewindState(displayCheckpoint) ||
+          !displayCheckpoint.valid)
+        throw Exception("cannot capture rewind recovery checkpoint");
+      checkpointReady = true;
+      return (this->*restore)(renderFrame);
+    }
+    catch (...) {
+      mutex_.lock();
+      pauseFlag = true;
+      frameAdvanceRequests = 0U;
+      mutex_.unlock();
+      bool recovered = !checkpointReady; // Capture failure left the VM intact.
+      if (checkpointReady) {
+        try {
+          vm.setEnableAudioOutput(false);
+          vm.setRewindRenderMode(true);
+          if (!vm.canRestoreRewindRuntimeState(runtimeCheckpoint))
+            throw Exception("rewind recovery media changed");
+          const unsigned char *data = checkpoint.getBufferData();
+          std::vector<unsigned char> state(data,
+              data + checkpoint.getBufferDataSize());
+          rewindLoadState_(state);
+          if (!vm.restoreRewindRuntimeState(runtimeCheckpoint) ||
+              !vm.getVideoDisplay().restoreRewindState(displayCheckpoint, true))
+            throw Exception("rewind recovery restore failed");
+          recovered = true;
+        }
+        catch (...) {
+          // A failed rollback must never resume a partially restored machine.
+        }
+      }
+      vm.setRewindRestoreMode(false);
+      vm.setRewindRenderMode(false);
+      vm.setEnableAudioOutput(audioWasEnabled);
+      rewindClearHistory_();
+      rewindInputReconcilePending = recovered;
+      if (!recovered) {
+        mutex_.lock();
+        errorFlag = true;
+        exitFlag = true;
+        mutex_.unlock();
+        throw Exception("rewind failed and recovery failed; emulation stopped");
+      }
+      throw;
+    }
   }
 
   bool VMThread::process()
@@ -1033,10 +1151,11 @@ namespace Ep128Emu {
     // Media identity is checked at each *published frame* below, and again
     // immediately before every Previous/Next restore. Guest writes and host
     // FILE: activity therefore cannot enter a captured/restored history.
-    vm.getVideoDisplay().setRewindFrameCaptureEnabled(
-        vm.getIsRewindDirectFrameRequired());
     rewindDemoGuardActive = vm.getIsRecordingDemo()
                             || vm.getIsPlayingDemo();
+    vm.getVideoDisplay().setRewindFrameCaptureEnabled(
+        rewindCaptureEnabled && !rewindDemoGuardActive &&
+        vm.getIsRewindDirectFrameRequired());
     // Paused sessions do not publish frames, but a host/guest disk write can
     // still occur while VMThread is locked by the GUI. Recheck the media
     // while paused (the paused loop sleeps for 10 ms) so stale history is
@@ -1046,12 +1165,19 @@ namespace Ep128Emu {
                       !rewindHistory.empty() || !rewindForwardHistory.empty())) {
       const uint64_t hostIOEpoch = vm.getRewindHostIOEpoch();
       const bool mediaSafe = vm.getIsRewindRestoreSupported();
-      rewindBlockedReason = (mediaSafe ? 0U : vm.getRewindUnavailableReason());
+      rewindBlockedReason = (mediaSafe ? 0U : rewindStatusBlockedReason_(vm));
       if (hostIOEpoch != rewindLastHostIOEpoch || !mediaSafe ||
           rewindDemoGuardActive) {
         rewindClearHistory_();
       }
       rewindLastHostIOEpoch = hostIOEpoch;
+    }
+    else if (pauseFlag && rewindCaptureEnabled) {
+      // The HUD masks the media reason while rewind is disabled (6) or
+      // suspended by speed (7). No history exists to invalidate here.
+      const bool mediaSafe = vm.getIsRewindRestoreSupported();
+      rewindBlockedReason = (mediaSafe ? 0U
+                            : rewindStatusBlockedReason_(vm));
     }
     // run emulation, or wait if paused
     double  curTime = prvTime;
@@ -1213,7 +1339,7 @@ namespace Ep128Emu {
           const uint64_t hostIOEpoch = vm.getRewindHostIOEpoch();
           const bool mediaSafe = vm.getIsRewindRestoreSupported();
           rewindBlockedReason = (mediaSafe ? 0U
-                                      : vm.getRewindUnavailableReason());
+                                      : rewindStatusBlockedReason_(vm));
           if (hostIOEpoch != rewindLastHostIOEpoch || !mediaSafe ||
               vm.getIsRecordingDemo() || vm.getIsPlayingDemo()) {
             if (!rewindCurrentState.empty() || !rewindHistory.empty() ||
@@ -1222,6 +1348,10 @@ namespace Ep128Emu {
           }
           rewindLastHostIOEpoch = hostIOEpoch;
         }
+        // With capture disabled and no history, the HUD already reports
+        // disabled/speed-limited. Do not query disk identity just for a
+        // hidden status reason on every emulated frame. The transition
+        // above clears history and refreshes the epoch when re-enabled.
         rewindCaptureFrame_();
       }
     }
@@ -1235,6 +1365,7 @@ namespace Ep128Emu {
     avgTimesliceLength = (avgTimesliceLength * 0.995f) + (deltaTime * 0.005f);
     try {
       vm.getVMStatus(vmStatus);
+      demoRecordingPending = vm.getIsDemoRecordingPending();
     }
     catch (...) {
       errorFlag = true;
@@ -1320,6 +1451,7 @@ namespace Ep128Emu {
                                : !vmThread_.rewindCaptureSpeedAllowed ? 7U
                                : vmThread_.rewindBlockedReason.load());
     isRecordingDemo = vmThread_.vmStatus.isRecordingDemo;
+    isDemoRecordingPending = vmThread_.demoRecordingPending;
     isPlayingDemo = vmThread_.vmStatus.isPlayingDemo;
     tapeReadOnly = vmThread_.vmStatus.tapeReadOnly;
     tapePosition = vmThread_.vmStatus.tapePosition;
@@ -1327,6 +1459,8 @@ namespace Ep128Emu {
     tapeSampleRate = vmThread_.vmStatus.tapeSampleRate;
     tapeSampleSize = vmThread_.vmStatus.tapeSampleSize;
     floppyDriveLEDState = vmThread_.vmStatus.floppyDriveLEDState;
+    videoCaptureDurationSeconds =
+        vmThread_.vmStatus.videoCaptureDurationSeconds;
     selectedFloppyDrive = vmThread_.vmStatus.selectedFloppyDrive;
     tapeRemoteState = vmThread_.vmStatus.tapeRemoteState;
     tapeMechanicalEngagementCount =

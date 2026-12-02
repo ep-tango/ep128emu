@@ -61,7 +61,7 @@ shadow byte immediately. Strict upload/UNZX1 sessions follow the rules above.
 | `51h` SET_FPS | 1 | 1=25 fps; all other values=50 fps; video callbacks remain 50 Hz |
 | `52h` SET_RENDER_OVERRUN_VISUAL | 1 | Zero=off, nonzero=on; displays the shared sticky overrun condition |
 | `53h` CLEAR_RENDER_OVERRUN | 0 | Clear overrun status |
-| `54h` SET_RASTER_INT1 | 2 | Comparator 1 line, **high byte first**: 0 disables, 1..311 enables, other values disable; clears its pending latch |
+| `54h` SET_RASTER_INT1 | 2 | Comparator 1 line, **high byte first**: 0 disables, 1..311 enables, other values disable; does **not** acknowledge pending IRQ |
 | `55h` SET_RASTER_INT2 | 2 | Comparator 2 line, same encoding and behaviour |
 | `56h` SET_RASTER_INT3 | 2 | Comparator 3 line, same encoding and behaviour |
 | `57h` SET_RASTER_INT4 | 2 | Comparator 4 line, same encoding and behaviour |
@@ -110,15 +110,24 @@ every other value. Changing it restarts the cadence phase. The host must still
 call VSYNC at 50 Hz and HSYNC on every scanline. Pointer updates, demos and
 retained scene publication follow the accepted scene cadence.
 
-`52h SET_RENDER_OVERRUN_VISUAL` controls the flashing exclamation mark; it does
-not acknowledge an existing error. `53h CLEAR_RENDER_OVERRUN` clears sticky
+52h SET_RENDER_OVERRUN_VISUAL controls the flashing exclamation mark; it does
+not acknowledge an existing error. 53h CLEAR_RENDER_OVERRUN clears sticky
 STATUS5 without cancelling accepted resource jobs. Resource FIFO overflow is
-modelled; hardware execution-time and input-byte timing overruns are not.
+modelled. The built-in CBh ARC/PIE demo also re-asserts STATUS5 after each
+accepted frame, using the 43.1 ms EP/TVC hardware measurement in the
+original 1.1.4 handbook (PDF pp137-138). This exceeds both the 20ms/50fps
+and 40ms/25fps rendering budgets. This is a measured single-scene reference,
+not a general MCU rendering cost or frame-skip model. Host wall time must
+never generate hardware STATUS5. General 255-event input-queue overflow
+is unmodelled until MCU dequeue latency / cycle traces are available.
 
 `54h`, `55h`, `56h`, `57h` set raster comparators 1, 2, 3, 4 respectively.
 They use raw host scanline numbers and unusually take the **high byte first**.
-Writing a comparator clears its own pending latch. Reaching its enabled line
-sets that latch; passing the line or reaching VSYNC does not clear it.
+Writing or disabling a comparator does **not** acknowledge its pending latch.
+Reaching its enabled line sets that latch; passing the line or reaching VSYNC
+does not clear it. This was corrected against the original official 1.1.4
+handbook (PDF pages 35 and 110); an earlier portable reference incorrectly
+documented implicit per-comparator acknowledgement.
 `58h CLEAR_RASTER_INT` acknowledges all four. The host IRQ is the OR of the
 four pending latches; it remains asserted until acknowledged. These callbacks
 and comparators operate independently of scene cadence.

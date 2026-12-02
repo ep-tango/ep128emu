@@ -1,5 +1,5 @@
-// EF08Q: original ZX48 BASIC token-key sequence, no Z80 PC/SP modification.
-// Native ROM probe: trial-output/ef08q/natural_input_probe.log PASS.
+// Original ZX48 BASIC token-key sequence; no guest PC/SP modification.
+
 #ifndef EP128EMU_GUI_BETADISK_TRDOS_KEYBOARD_HPP
 #define EP128EMU_GUI_BETADISK_TRDOS_KEYBOARD_HPP
 #include <cstdint>

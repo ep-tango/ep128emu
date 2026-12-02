@@ -28,9 +28,9 @@ namespace TVC64 {
   void TVC64VM::saveState(Ep128Emu::File& f)
   {
 #ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
+
     if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: snapshot/rewind unavailable in A02 trial");
+      throw Ep128Emu::Exception("2DFX active: TVC snapshot/rewind unavailable");
 #endif
     memory.saveState(f);
     ioPorts.saveState(f);
@@ -83,9 +83,9 @@ namespace TVC64 {
   void TVC64VM::recordDemo(Ep128Emu::File& f)
   {
 #ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
+
     if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: demo unavailable in A02 trial");
+      throw Ep128Emu::Exception("2DFX active: TVC demo unavailable");
 #endif
     // turn off tape motor, stop any previous demo recording or playback,
     // and reset keyboard state
@@ -201,9 +201,9 @@ namespace TVC64 {
   void TVC64VM::loadState(Ep128Emu::File::Buffer& buf)
   {
 #ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
+
     if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: snapshot/rewind unavailable in A02 trial");
+      throw Ep128Emu::Exception("2DFX active: TVC snapshot/rewind unavailable");
 #endif
     buf.setPosition(0);
     // check version number
@@ -301,9 +301,9 @@ namespace TVC64 {
   void TVC64VM::loadDemo(Ep128Emu::File::Buffer& buf)
   {
 #ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
+
     if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: demo unavailable in A02 trial");
+      throw Ep128Emu::Exception("2DFX active: TVC demo unavailable");
 #endif
     buf.setPosition(0);
     // check version number

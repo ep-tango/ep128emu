@@ -66,6 +66,9 @@ namespace TVC64 {
   {
     videoDelayBuf[0] = 0U;
     videoDelayBuf[1] = 0U;
+#ifdef ENABLE_A02_2DFX
+    memset(a02ExternalColourGate_, 0, sizeof(a02ExternalColourGate_));
+#endif
     for (size_t i = 0; i < 4; i++)
       palette[i] = 0x00;
     lineBuf = reinterpret_cast<uint8_t *>(new uint32_t[112]);
@@ -115,6 +118,9 @@ namespace TVC64 {
         if (hSyncCnt >= 96) {
           drawLine(lineBuf, size_t(lineBufPtr - lineBuf));
           lineBufPtr = lineBuf;
+#ifdef ENABLE_A02_2DFX
+          memset(a02ExternalColourGate_, 0, sizeof(a02ExternalColourGate_));
+#endif
           hSyncCnt = -2;
         }
       }
@@ -134,6 +140,17 @@ namespace TVC64 {
     if (EP128EMU_EXPECT((unsigned int) hSyncCnt < 96U)) {
       const unsigned char *delayPtr =
           reinterpret_cast< unsigned char * >(&(videoDelayBuf[0]));
+#ifdef ENABLE_A02_2DFX
+      // Sample the exact delayed CRTC enable used by the existing TVC
+      // renderer, in its own 8-pixel half-slot. Do not guess a fixed
+      // border rectangle from CRTC geometry.
+      const unsigned slot = (static_cast<unsigned>(hSyncCnt) >> 1);
+      const uint8_t bit = uint8_t(1u << (static_cast<unsigned>(hSyncCnt) & 1u));
+      if (delayPtr[1] > delayPtr[0])
+        a02ExternalColourGate_[slot] |= bit;
+      else
+        a02ExternalColourGate_[slot] &= uint8_t(~bit);
+#endif
       if (!(hSyncCnt & 1U)) {
         if (delayPtr[1] > delayPtr[0]) {
           uint8_t videoByte = delayPtr[3];
@@ -283,6 +300,9 @@ namespace TVC64 {
     else if (EP128EMU_UNLIKELY(hSyncCnt >= 101)) {
       drawLine(lineBuf, size_t(lineBufPtr - lineBuf));
       lineBufPtr = lineBuf;
+#ifdef ENABLE_A02_2DFX
+      memset(a02ExternalColourGate_, 0, sizeof(a02ExternalColourGate_));
+#endif
       hSyncCnt = -2;
     }
     videoDelayBuf[0] = videoDelayBuf[1];
@@ -370,6 +390,9 @@ namespace TVC64 {
   {
     videoDelayBuf[0] = 0U;
     videoDelayBuf[1] = 0U;
+#ifdef ENABLE_A02_2DFX
+    memset(a02ExternalColourGate_, 0, sizeof(a02ExternalColourGate_));
+#endif
     for (size_t i = 0; i < 4; i++)
       palette[i] = 0x00;
     borderColor = 0x00;

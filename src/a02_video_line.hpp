@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A02: bounds-checked 2DFX overlay on the existing 48x16-pixel video wire.
+
 // Active only in the experimental ENABLE_A02_2DFX build.
 #ifndef EP128EMU_A02_VIDEO_LINE_HPP
 #define EP128EMU_A02_VIDEO_LINE_HPP

@@ -1,5 +1,5 @@
 // Host-only native SpeccyDOS original-SDD one-sector recovery record.
-// WIP: do not expose original-media writable mode without recovery QA.
+// Original-media writes require journal recovery.
 #ifndef EP128EMU_SDD_JOURNAL_HPP
 #define EP128EMU_SDD_JOURNAL_HPP
 #include <cstdint>

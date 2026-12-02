@@ -25,6 +25,7 @@
 #include "nick.hpp"
 #include "vm.hpp"
 #include "ep128vm.hpp"
+#include <memory>
 #include "ide.hpp"
 #ifdef ENABLE_SDEXT
 #  include "sdext.hpp"
@@ -37,10 +38,35 @@ namespace Ep128 {
 
   void Ep128VM::saveState(Ep128Emu::File& f)
   {
+    saveState_(f, true);
+  }
+
+  void Ep128VM::saveRewindState(Ep128Emu::File& f)
+  {
+    saveState_(f, false);
+  }
+
+  size_t Ep128VM::getRewindDeviceMemoryUsage() const
+  {
 #ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
-    if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: snapshot/rewind unavailable in A02 trial");
+    return a02Device.rewindMemoryUsage();
+#else
+    return 0;
+#endif
+  }
+
+  void Ep128VM::saveState_(Ep128Emu::File& f, bool includeDevice)
+  {
+#ifndef ENABLE_A02_2DFX
+    (void) includeDevice;
+#else
+    if (includeDevice) {
+      Ep128Emu::File::Buffer state;
+      state.writeUInt32(nickCyclesRemainingL);
+      state.writeInt32(nickCyclesRemainingH);
+      a02Device.saveSnapshot(state);
+      f.addChunk(Ep128Emu::File::EP128EMU_CHUNKTYPE_2DFX_STATE, state);
+    }
 #endif
     ioPorts.saveState(f);
     memory.saveState(f);
@@ -123,9 +149,29 @@ namespace Ep128 {
   void Ep128VM::recordDemo(Ep128Emu::File& f)
   {
 #ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
-    if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: demo unavailable in A02 trial");
+    if (!twodfx_emu_snapshot_size())
+      throw Ep128Emu::Exception("2DFX state serialization is unavailable");
+#endif
+    stopDemo();
+    if (z80.hasOpenFiles()) {
+      demoRecordPendingFile = &f;
+      return;
+    }
+    startDemoRecording(f);
+  }
+
+  bool Ep128VM::getIsDemoRecordingPending() const
+  {
+    return demoRecordPendingFile != (Ep128Emu::File *) 0;
+  }
+
+  void Ep128VM::startDemoRecording(Ep128Emu::File& f)
+  {
+#ifdef ENABLE_A02_2DFX
+    // Revalidate 2DFX support at the actual demo-recording boundary.
+
+    if (!twodfx_emu_snapshot_size())
+      throw Ep128Emu::Exception("2DFX state serialization is unavailable");
 #endif
     // turn off tape motor, stop any previous demo recording or playback,
     // and reset keyboard state
@@ -147,6 +193,8 @@ namespace Ep128 {
     // FIXME: implement a better way of disabling SDExt during demo recording
     sdext.openImage((char *) 0);
 #endif
+    // The recording starts after the explicit keyboard reset above.
+    snapshotLoadFlag = false;
     // save full snapshot, including timing and clock frequency settings
     saveMachineConfiguration(f);
     saveState(f);
@@ -227,6 +275,10 @@ namespace Ep128 {
 
   bool Ep128VM::getIsRewindDirectFrameRequired() const
   {
+#ifdef ENABLE_A02_2DFX
+    if (a02Device.enabled())
+      return true;
+#endif
     for (int i = 0; i < 4; ++i)
       if (floppyDrives[i].haveDisk())
         return true;
@@ -255,11 +307,6 @@ namespace Ep128 {
 
   bool Ep128VM::getIsRewindRestoreSupported() const
   {
-#ifdef ENABLE_A02_2DFX
-    // 2DFX RRAM is external to the current bounded VM rewind snapshot.
-    if (a02Device.touched())
-      return false;
-#endif
     // Only regular Enterprise IMG files with quiescent WD177x and a
     // completed-frame host-video checkpoint are eligible. Never replay
     // a disk operation to reconstruct the video while browsing history.
@@ -397,12 +444,16 @@ namespace Ep128 {
       Ep128Emu::VirtualMachine::RewindRuntimeState& state) const
   {
     state.valid = false;
+    state.deviceState.reset();
+#ifdef ENABLE_A02_2DFX
+    state.deviceState = a02Device.captureRewind();
+#endif
     state.cyclePhaseLow = nickCyclesRemainingL;
     state.cyclePhaseHigh = nickCyclesRemainingH;
-    // Preserve sound-only click debounce and the ACCEPTED 0.34 motor
-    // spin-up as independent rewind runtime state.
-    // v2 host-only rewind data: neither timer changes the tape file format.
-    // Never modify the external .ep128s snapshot file format.
+    // Preserve sound-only click debounce and motor spin-up independently.
+    // Host-only rewind state must not change the external snapshot format.
+
+
     state.machineData.resize(14);
     state.machineData[0] = 2U;
     for (int i = 0; i < 4; i++) {
@@ -463,6 +514,10 @@ namespace Ep128 {
   {
     if (!state.valid)
       return false;
+#ifdef ENABLE_A02_2DFX
+    if (!a02Device.canRestoreRewind(state.deviceState))
+      return false;
+#endif
     if (state.machineData.size() == 14U && state.machineData[0] == 2U) {
       // No disk checkpoint must not restore across a newly mounted disk.
       for (int i = 0; i < 4; ++i)
@@ -503,6 +558,11 @@ namespace Ep128 {
             state.machineData[0] == 1U))
         return false;
     }
+    // Device pages are trusted, process-local checkpoints, never file input.
+#ifdef ENABLE_A02_2DFX
+    a02Device.restoreRewind(state.deviceState);
+    a02UpdateIRQ();
+#endif
     nickCyclesRemainingL = state.cyclePhaseLow;
     nickCyclesRemainingH = state.cyclePhaseHigh;
     cancelPendingTapeRelayRelease();
@@ -559,11 +619,6 @@ namespace Ep128 {
 
   void Ep128VM::loadState(Ep128Emu::File::Buffer& buf)
   {
-#ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
-    if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: snapshot/rewind unavailable in A02 trial");
-#endif
     buf.setPosition(0);
     // check version number
     unsigned int  version = buf.readUInt32();
@@ -776,11 +831,6 @@ namespace Ep128 {
 
   void Ep128VM::loadDemo(Ep128Emu::File::Buffer& buf)
   {
-#ifdef ENABLE_A02_2DFX
-    // A02 bus/clock trial cannot serialize device RRAM or guest demo writes.
-    if (a02Device.touched())
-      throw Ep128Emu::Exception("2DFX active: demo unavailable in A02 trial");
-#endif
     buf.setPosition(0);
     // check version number
     unsigned int  version = buf.readUInt32();
@@ -839,13 +889,50 @@ namespace Ep128 {
     }
   };
 
+#ifdef ENABLE_A02_2DFX
+  struct A02SnapshotLoad {
+    Ep128Emu::File::Buffer bytes;
+    std::unique_ptr<Ep128Emu::A02TwoDFX> device;
+    uint32_t phaseLow;
+    int32_t phaseHigh;
+    bool present;
+    explicit A02SnapshotLoad(Ep128Emu::File& f)
+      : phaseLow(0), phaseHigh(0),
+        present(f.getChunkData(Ep128Emu::File::EP128EMU_CHUNKTYPE_2DFX_STATE, bytes))
+    {
+      prepare();
+    }
+    void prepare()
+    {
+      if (!present || device)
+        return;
+      bytes.setPosition(0);
+      phaseLow = bytes.readUInt32();
+      phaseHigh = bytes.readInt32();
+      std::unique_ptr<Ep128Emu::A02TwoDFX> candidate(
+          new Ep128Emu::A02TwoDFX(TWODFX_EMU_ENTERPRISE));
+      candidate->loadSnapshot(bytes);
+      device.swap(candidate);
+    }
+  };
+#endif
+
   class ChunkType_Ep128VMSnapshot : public Ep128Emu::File::ChunkTypeHandler {
    private:
     Ep128VM&  ref;
+#ifdef ENABLE_A02_2DFX
+    std::shared_ptr<A02SnapshotLoad> a02;
+#endif
    public:
-    ChunkType_Ep128VMSnapshot(Ep128VM& ref_)
-      : Ep128Emu::File::ChunkTypeHandler(),
-        ref(ref_)
+    ChunkType_Ep128VMSnapshot(Ep128VM& ref_
+#ifdef ENABLE_A02_2DFX
+                            , const std::shared_ptr<A02SnapshotLoad>& state
+#endif
+                            )
+      : Ep128Emu::File::ChunkTypeHandler(), ref(ref_)
+#ifdef ENABLE_A02_2DFX
+        , a02(state)
+#endif
     {
     }
     virtual ~ChunkType_Ep128VMSnapshot()
@@ -857,7 +944,14 @@ namespace Ep128 {
     }
     virtual void processChunk(Ep128Emu::File::Buffer& buf)
     {
+#ifdef ENABLE_A02_2DFX
+      a02->prepare();
+#endif
       ref.loadState(buf);
+#ifdef ENABLE_A02_2DFX
+      ref.restoreA02Snapshot(a02->device.get(), a02->phaseLow, a02->phaseHigh);
+      a02->device.reset();
+#endif
     }
   };
 
@@ -885,6 +979,9 @@ namespace Ep128 {
 
   void Ep128VM::registerChunkTypes(Ep128Emu::File& f)
   {
+#ifdef ENABLE_A02_2DFX
+    std::shared_ptr<A02SnapshotLoad> a02(new A02SnapshotLoad(f));
+#endif
     ChunkType_Ep128VMConfig   *p1 = (ChunkType_Ep128VMConfig *) 0;
     ChunkType_Ep128VMSnapshot *p2 = (ChunkType_Ep128VMSnapshot *) 0;
     ChunkType_DemoStream      *p3 = (ChunkType_DemoStream *) 0;
@@ -893,7 +990,11 @@ namespace Ep128 {
       p1 = new ChunkType_Ep128VMConfig(*this);
       f.registerChunkType(p1);
       p1 = (ChunkType_Ep128VMConfig *) 0;
-      p2 = new ChunkType_Ep128VMSnapshot(*this);
+      p2 = new ChunkType_Ep128VMSnapshot(*this
+#ifdef ENABLE_A02_2DFX
+                                       , a02
+#endif
+                                       );
       f.registerChunkType(p2);
       p2 = (ChunkType_Ep128VMSnapshot *) 0;
       p3 = new ChunkType_DemoStream(*this);

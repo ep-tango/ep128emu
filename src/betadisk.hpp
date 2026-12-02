@@ -1,4 +1,4 @@
-// EF08D experimental ZX Beta Disk read-only bus. No GUI auto-enablement.
+
 #ifndef EP128EMU_BETADISK_HPP
 #define EP128EMU_BETADISK_HPP
 #include "wd177x.hpp"
@@ -13,6 +13,8 @@ class BetaDiskBus {
   std::array<Ep128Emu::FloppyDrive,4> drives;
   Ep128Emu::WD177x fdc;
   bool active;
+  bool magicPending;
+  bool magicAwaitVector;
   uint8_t systemControl;
   uint32_t indexPhase;
   uint32_t indexPeriod;
@@ -37,6 +39,11 @@ public:
   explicit BetaDiskBus(const std::vector<uint8_t>& romImage);
   void reset(bool cold);
   void preOpcodeFetch(uint16_t pc, bool basicROMVisible);
+  // Physical Magic switch arms the first MREQ outside the ROM window.
+  bool requestMagic();
+  bool hasMagicRequest() const { return magicPending || magicAwaitVector; }
+  // Real CPU memory cycles only, never debugger or host readback.
+  bool consumeMagicMemoryAccess(uint16_t addr);
   void setULACycleFrequency(uint32_t hz);
   void clockULACycle();
   unsigned int getSelectedDriveNumber() const { return unsigned(systemControl & 3U); }

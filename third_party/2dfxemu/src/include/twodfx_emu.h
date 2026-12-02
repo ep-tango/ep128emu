@@ -185,7 +185,17 @@ size_t twodfx_emu_overlay_line(const twodfx_emu *d,
 void twodfx_emu_set_render_enabled(twodfx_emu *d, int enabled);
 int twodfx_emu_render_enabled(const twodfx_emu *d);
 
+/* Restore the clock of a cold, never-started device without replaying frames.
+ * Intended for compact host snapshots that have no guest-written resources. */
+int twodfx_emu_restore_cold_frame_count(twodfx_emu *d, uint64_t frames);
 size_t twodfx_emu_snapshot_size(void);
+/* Trusted in-process checkpoints only; pages contain native control layout.
+ * Read/write buffers are exactly 4096 bytes. No file format or CRC work. */
+unsigned twodfx_emu_rewind_page_count(void);
+int twodfx_emu_rewind_page_dirty(const twodfx_emu *, unsigned page);
+int twodfx_emu_rewind_read_page(const twodfx_emu *, unsigned page, void *out);
+int twodfx_emu_rewind_write_page(twodfx_emu *, unsigned page, const void *in);
+void twodfx_emu_rewind_clean(twodfx_emu *);
 int twodfx_emu_save_snapshot(const twodfx_emu *d, void *output, size_t capacity);
 int twodfx_emu_load_snapshot(twodfx_emu *d, const void *input, size_t length);
 

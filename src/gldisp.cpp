@@ -35,6 +35,7 @@
 #include "fldisp.hpp"
 #include "gldisp.hpp"
 #include "scale2x.hpp"
+#include "pixelart_grid.hpp"
 #ifdef ENABLE_GL_SHADERS
 #include "omniscale_shader.hpp"
 #endif
@@ -485,6 +486,11 @@ namespace Ep128Emu {
                                const char *lbl, bool isDoubleBuffered)
     : Fl_Gl_Window(xx, yy, ww, hh, lbl),
       FLTKDisplay_(),
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+      nextPresentationTime(0.0),
+      presentationInterval(1.0 / 60.0),
+      presentationMonitor((void *) 0),
+#endif
       colormap(),
       linesChanged((bool *) 0),
       textureBuffer16((uint16_t *) 0),
@@ -905,8 +911,49 @@ namespace Ep128Emu {
     disableShader();
   }
 
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+  void OpenGLDisplay::updateHostPresentationRate()
+  {
+
+
+
+    HDC dc = wglGetCurrentDC();
+    HWND window = dc ? WindowFromDC(dc) : (HWND) 0;
+    HMONITOR monitor = window ? MonitorFromWindow(window,
+        MONITOR_DEFAULTTONEAREST) : (HMONITOR) 0;
+    if (presentationMonitor == (void *) monitor)
+      return;
+    presentationMonitor = (void *) monitor;
+    presentationInterval = 1.0 / 60.0;
+    MONITORINFOEXA info;
+    std::memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    DEVMODEA mode;
+    std::memset(&mode, 0, sizeof(mode));
+    mode.dmSize = sizeof(mode);
+    if (monitor && GetMonitorInfoA(monitor, (MONITORINFO *) &info) &&
+        EnumDisplaySettingsExA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode, 0) &&
+        mode.dmDisplayFrequency >= 20 && mode.dmDisplayFrequency <= 500)
+      presentationInterval = 1.0 / double(mode.dmDisplayFrequency);
+    nextPresentationTime = presentationTimer.getRealTime();
+  }
+#endif
+
   void OpenGLDisplay::fltkIdleCallback(void *userData_)
   {
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+    if (winPacingEnabled()) {
+      OpenGLDisplay *d = static_cast<OpenGLDisplay *>(userData_);
+      double wait = d->nextPresentationTime - d->presentationTimer.getRealTime();
+      // Never block the FLTK event loop for a full refresh period.
+      if (d->hostPresentationPaused || wait <= 0.0) wait = 0.001;
+      if (wait > 0.002) wait = 0.002;
+      Fl::unlock();
+      Timer::wait(wait);
+      Fl::lock();
+      return;
+    }
+#endif
     (void) userData_;
     Fl::unlock();
     Timer::wait(0.000001);
@@ -927,6 +974,10 @@ namespace Ep128Emu {
       ringBufferReadPos = double((ringBufferWritePos + 3) & 3);
     }
     hostPresentationPaused = paused;
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+    presentationTimer.reset();
+    nextPresentationTime = 0.0;
+#endif
     displayFrameRateTimer.reset();
     inputFrameRateTimer.reset();
     redrawFlag = true;
@@ -941,9 +992,7 @@ namespace Ep128Emu {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
     if (!frame || maxTexture < 2048)
       return false;
-    // The screen exposes only a subset of the virtual 1536x1152 or
-    // 3072x2304 pixels. Generate those exact visible samples, not a huge
-    // full-frame texture that is immediately shrunk back to the window.
+    // Evaluate only visible Scale2x/4x samples on each native row grid.
     GLint vp[4] = {0, 0, 0, 0};
     glGetIntegerv(GL_VIEWPORT, vp);
     int viewWidth = int(double(vp[2]) * (x1 - x0) + 0.5);
@@ -959,46 +1008,30 @@ namespace Ep128Emu {
       if (viewHeight > 2048) viewHeight = 2048;
     }
     const bool isScale4x = (displayParameters.pixelArtScale == 4);
+    PixelArt::NativeGrid grid;
+    grid.frame(frame);
     try {
       scale2xInput.resize(768U * 576U);
       if (isScale4x) scale2xOutput.resize(1536U * 1152U);
       if (!isOmniScale)
         pixelArtViewport.resize(size_t(viewWidth) * size_t(viewHeight));
       unsigned char indices[768];
-      std::memset(indices, 0, sizeof(indices));
-      for (size_t sy = 0; sy < 576U; sy++) {
-        const size_t lineNum = sy + 2U;
-        if (frame[lineNum]) {
-          const unsigned char *compressed = (const unsigned char *) 0;
-          size_t bytes = 0;
-          frame[lineNum]->getLineData(compressed, bytes);
-          decodeLine(indices, compressed, bytes);
-        }
-        else if (sy == 0 || !frame[lineNum - 1U]) {
-          std::memset(indices, 0, sizeof(indices));
-        }
-        uint16_t *lineOut = &scale2xInput[sy * 768U];
-        for (size_t sx = 0; sx < 768U; sx++)
-          lineOut[sx] = colormap(indices[sx]);
+      for (unsigned sy = 0; sy < grid.height; sy++) {
+        const unsigned lineNum = grid.lineNumber(sy);
+        const unsigned char *data = 0; size_t bytes = 0;
+        if (frame[lineNum]) frame[lineNum]->getLineData(data, bytes);
+        if (data) decodeLine(indices, data, bytes);
+        else std::memset(indices, 0, sizeof(indices));
+        uint16_t *lineOut = &scale2xInput[size_t(sy) * 768];
+        const unsigned pitch = grid.pitch[sy];
+        for (unsigned sx = 0; sx < 768U / pitch; sx++)
+          lineOut[sx] = colormap(indices[sx * pitch]);
       }
-      if (isOmniScale) {
-        // The source 768x576 image is uploaded directly; shader scales.
-      }
-      else if (isScale4x) {
-        if (!PixelArt::scale2x(scale2xInput.data(), 768U, 576U, 768U,
-                               scale2xOutput.data(), 1536U) ||
-            !PixelArt::scale2xViewport(
-                scale2xOutput.data(), 1536U, 1152U, 1536U,
-                pixelArtViewport.data(), size_t(viewWidth),
-                size_t(viewHeight), size_t(viewWidth)))
-          return false;
-      }
-      else if (!PixelArt::scale2xViewport(
-                   scale2xInput.data(), 768U, 576U, 768U,
-                   pixelArtViewport.data(), size_t(viewWidth),
-                   size_t(viewHeight), size_t(viewWidth))) {
+      if (!isOmniScale && !PixelArt::nativeViewport(
+              scale2xInput.data(), grid,
+              isScale4x ? scale2xOutput.data() : (uint16_t *) 0,
+              pixelArtViewport.data(), size_t(viewWidth), size_t(viewHeight), isScale4x, colormap(uint8_t(0))))
         return false;
-      }
     }
     catch (...) { return false; }
 
@@ -1008,7 +1041,7 @@ namespace Ep128Emu {
     if (isOmniScale) return false;
 #endif
     const GLint uploadWidth = (isOmniScale ? 768 : viewWidth);
-    const GLint uploadHeight = (isOmniScale ? 576 : viewHeight);
+    const GLint uploadHeight = (isOmniScale ? int(grid.height) : viewHeight);
     const void *uploadPixels = (isOmniScale
                                   ? static_cast<const void *>(scale2xInput.data())
                                   : static_cast<const void *>(pixelArtViewport.data()));
@@ -1048,20 +1081,44 @@ namespace Ep128Emu {
                    GLfloat(viewWidth));
       glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "outputHeight"),
                    GLfloat(viewHeight));
+      const uint16_t blank = colormap(uint8_t(0));
+      glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "blankRed"), GLfloat((blank >> 11) & 31) / 31.0f);
+      glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "blankGreen"), GLfloat((blank >> 5) & 63) / 63.0f);
+      glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "blankBlue"), GLfloat(blank & 31) / 31.0f);
     }
 #endif
-    const GLfloat u = GLfloat(double(uploadWidth) / 2048.0);
-    const GLfloat v = GLfloat(double(uploadHeight) / 2048.0);
-    glBegin(GL_QUADS);
-    glTexCoord2f(0.0f, 0.0f);
-    glVertex2f(GLfloat(x0), GLfloat(y0));
-    glTexCoord2f(u, 0.0f);
-    glVertex2f(GLfloat(x1), GLfloat(y0));
-    glTexCoord2f(u, v);
-    glVertex2f(GLfloat(x1), GLfloat(y1));
-    glTexCoord2f(0.0f, v);
-    glVertex2f(GLfloat(x0), GLfloat(y1));
-    glEnd();
+    for (unsigned top = 0; top < (isOmniScale ? grid.height : 1U);) {
+      const unsigned end = isOmniScale ? grid.last[top] : 1U;
+      const unsigned nativeWidth = isOmniScale ? 768U / grid.pitch[top] : unsigned(uploadWidth);
+      const double sourceHeight = isOmniScale ? double(grid.height) : 1.0;
+#ifdef ENABLE_GL_SHADERS
+      if (isOmniScale) {
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "inputWidth"), GLfloat(nativeWidth));
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "inputHeight"), GLfloat(grid.height));
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "firstRow"), GLfloat(top));
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "lastRow"), GLfloat(end - 1));
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "sourcePixelPitch"), 1.0f);
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "textureWidth"), 2048.0f);
+        glUniform1f_(glGetUniformLocation_(GLuint(programHandle), "textureHeight"), 2048.0f);
+      }
+#endif
+      const GLfloat u = GLfloat(double(nativeWidth) / 2048.0);
+      // A single odd field starts half a native row below the even field.
+      const double offset = isOmniScale && grid.height == 288 ? grid.field * 0.5 : 0.0;
+      const double sourceTop = top == 0 ? -offset : double(top);
+      const double sourceEnd = std::min(double(end), sourceHeight - offset);
+      const GLfloat v0 = isOmniScale ? GLfloat(sourceTop / 2048.0) : 0.0f;
+      const GLfloat v1 = isOmniScale ? GLfloat(sourceEnd / 2048.0) : GLfloat(double(uploadHeight) / 2048.0);
+      const GLfloat by0 = GLfloat(y0 + (y1 - y0) * (sourceTop + offset) / sourceHeight);
+      const GLfloat by1 = GLfloat(y0 + (y1 - y0) * (sourceEnd + offset) / sourceHeight);
+      glBegin(GL_QUADS);
+      glTexCoord2f(0.0f, v0); glVertex2f(GLfloat(x0), by0);
+      glTexCoord2f(u, v0); glVertex2f(GLfloat(x1), by0);
+      glTexCoord2f(u, v1); glVertex2f(GLfloat(x1), by1);
+      glTexCoord2f(0.0f, v1); glVertex2f(GLfloat(x0), by1);
+      glEnd();
+      top = end;
+    }
 #ifdef ENABLE_GL_SHADERS
     if (isOmniScale) disableShader();
 #endif
@@ -1503,6 +1560,10 @@ namespace Ep128Emu {
     // though our cached numeric IDs are non-zero. Rebuild all context-owned
     // resources whenever FLTK reports a new context.
     if (!this->context_valid()) {
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+      presentationMonitor = (void *) 0;
+      nextPresentationTime = 0.0;
+#endif
       textureID = 0UL;
       scale2xTextureID = 0UL;
       shaderMode = 0;
@@ -1513,6 +1574,10 @@ namespace Ep128Emu {
       forceUpdateTimer.reset();
       redrawFlag = true;
     }
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+    if (winPacingEnabled() && videoResampleEnabled)
+      updateHostPresentationRate();
+#endif
     if (!textureID)
       initializeGLDisplay();
     if (rewindGLClearPending) {
@@ -1746,6 +1811,11 @@ namespace Ep128Emu {
           }
           if (msg->dp.bufferingMode == 2) {
             videoResampleEnabled = true;
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+            presentationTimer.reset();
+            nextPresentationTime = 0.0;
+            presentationMonitor = (void *) 0;
+#endif
             Fl::add_idle(&fltkIdleCallback, (void *) this);
             displayFrameRateTimer.reset();
             inputFrameRateTimer.reset();
@@ -1808,6 +1878,17 @@ namespace Ep128Emu {
       forceUpdateLineCnt &= uint8_t(7);
       forceUpdateTimer.reset();
     }
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+    if (winPacingEnabled() && videoResampleEnabled && !hostPresentationPaused) {
+      const double now = presentationTimer.getRealTime();
+      if (now < nextPresentationTime)
+        return false;
+      nextPresentationTime += presentationInterval;
+      if (nextPresentationTime <= now)
+        nextPresentationTime = now + presentationInterval;
+      return true;
+    }
+#endif
     return (redrawFlag | (videoResampleEnabled && !hostPresentationPaused));
   }
 

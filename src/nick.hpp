@@ -138,6 +138,11 @@ namespace Ep128 {
     uint8_t   lptFlags;
     uint8_t   *lineBuf;         // 57 slots = 912 pixels
     uint8_t   *lineBufPtr;
+#ifdef ENABLE_A02_2DFX
+    // Physical NICK /EXTC permission sampled per 16-pixel display slot.
+    // Each half-byte gate represents eight 2DFX output pixels.
+    uint8_t   a02ExternalColourGate_[48];
+#endif
     bool      vsyncFlag;
     uint8_t   port0Value;       // last value written to port 80h
     uint8_t   port3Value;       // last value written to port 83h
@@ -186,6 +191,9 @@ namespace Ep128 {
 #ifdef ENABLE_A02_2DFX
     // Read-only palette sampled from the actual NICK LPB for this scanline.
     const uint8_t *getA02CurrentPalette() const { return lpb.palette; }
+    const uint8_t *getA02ExternalColourGate() const {
+      return a02ExternalColourGate_;
+    }
 #endif
     uint8_t readPort(uint16_t portNum);
     void writePort(uint16_t portNum, uint8_t value);

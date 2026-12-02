@@ -16,8 +16,8 @@ struct Result {
       : state(s),reason(r),packed565(p),blendColor(b) {}
   bool fallback() const { return state != SUPPORTED; }
 };
-// Fault injection exists only in explicitly compiled private QA builds.
 // Production builds cannot read or react to EP128EMU_GL_FAULT.
+
 inline bool testFault(const char* expected) {
 #ifdef EP128EMU_GL_FAULT_TEST
   const char* mode=std::getenv("EP128EMU_GL_FAULT");

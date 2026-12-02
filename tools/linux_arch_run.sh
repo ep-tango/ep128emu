@@ -9,12 +9,12 @@ if [ "$#" -gt 0 ] && [ "$1" = "--profile" ]; then
     shift 2
 fi
 [ "$#" -gt 0 ] || {
-    echo 'Usage: ./run [--profile /absolute/path] ep128emu|zx128emu|cpc464emu|tvc64emu|epmakecfg|tapeedit [args]' >&2
+    echo 'Usage: ./run [--profile /absolute/path] ep128emu|zx128emu|cpc464emu|tvc64emu|epmakecfg|tapeedit|epcompress|epimgconv|iview2png|tapeconv|epdoc2txt [args]' >&2
     exit 2
 }
 program=$1; shift
 case "$program" in
-    ep128emu|zx128emu|cpc464emu|tvc64emu|epmakecfg|tapeedit|epcompress|epimgconv|iview2png) ;;
+    ep128emu|zx128emu|cpc464emu|tvc64emu|epmakecfg|tapeedit|epcompress|epimgconv|iview2png|tapeconv|epdoc2txt) ;;
     *) echo "Unsupported helper name: $program" >&2; exit 2 ;;
 esac
 base=$(CDPATH= cd "$(dirname "$0")" && pwd -P)

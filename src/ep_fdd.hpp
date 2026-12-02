@@ -48,8 +48,8 @@ namespace Ep128Emu {
     uint8_t     nTracks;
     uint8_t     nSides;
     uint8_t     nSectorsPerTrack;
-    // EF06A: physical bytes per logical sector (128, 256, 512, 1024).
-    // Remains 512 unless a caller explicitly opts in to a different size.
+    // Physical bytes per logical sector; defaults to 512.
+
     uint16_t    bytesPerSector;
     uint8_t     currentTrack;
     uint8_t     currentSide;

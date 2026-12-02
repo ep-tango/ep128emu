@@ -1,10 +1,10 @@
 #ifndef EP128EMU_MACOS_ROM_RELOCATION_HPP
 #define EP128EMU_MACOS_ROM_RELOCATION_HPP
 
-// Restore only missing, previously saved macOS ep128emu ROM paths after
-// copying a config between different user accounts. Never migrate custom
-// folders or modify persistent config files. Windows T004 handles its own
-// specific retired-install migrations.
+// Restore only missing saved macOS ROM paths across user accounts.
+// Never migrate custom folders or modify persistent configuration files.
+
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>

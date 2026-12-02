@@ -193,6 +193,8 @@ namespace ZX128 {
                                                     bool opcode)
   {
     uint8_t byte = 0xFF;
+    if (EP128EMU_UNLIKELY(betaDisk && betaDisk->consumeMagicMemoryAccess(addr)))
+      z80.NMI_();
     if (EP128EMU_UNLIKELY(betaDisk && betaDisk->isROMSelected() &&
                          addr < 0x4000U)) {
       if (opcode) (void) memory.readOpcode(addr);
@@ -210,6 +212,8 @@ namespace ZX128 {
   EP128EMU_INLINE void ZX128VM::writeMemoryMapped(uint16_t addr,
                                                   uint8_t byte)
   {
+    if (EP128EMU_UNLIKELY(betaDisk && betaDisk->consumeMagicMemoryAccess(addr)))
+      z80.NMI_();
     if ((!speccyDOS || !speccyDOS->writeMemory(addr, byte)))
       memory.write(addr, byte);
   }
@@ -1036,7 +1040,7 @@ namespace ZX128 {
   bool ZX128VM::installSpeccyDOSFirmware(
       const std::vector<uint8_t>& image, bool alreadyDecoded)
   {
-    // Explicit test-only opt-in: normal Spectrum behavior is unchanged.
+
     if (betaDisk || image.size() != 8192U)
       return false;
     SpeccyDOSBus *next = new SpeccyDOSBus();
@@ -1130,6 +1134,33 @@ namespace ZX128 {
         } while (z80OpcodeHalfCycles >= 8);
       }
     }
+  }
+
+  bool ZX128VM::requestNMI()
+  {
+    // Host NMI is not part of the existing demo event format. Do not silently
+    // corrupt a recording or deterministic playback. The existing Z80 latch
+    // is serialized in snapshots and cleared by reset.
+    if (isRecordingDemo || isPlayingDemo ||
+        (z80.getReg().Flags & Z80_NMI_FLAG) ||
+        (betaDisk && betaDisk->hasMagicRequest()))
+      return false;
+    z80.NMI_();
+    return true;
+  }
+
+  bool ZX128VM::requestDiskMagic()
+  {
+    if (isRecordingDemo || isPlayingDemo ||
+        (z80.getReg().Flags & Z80_NMI_FLAG))
+      return false;
+    if (betaDisk)
+      return betaDisk->requestMagic();
+    // Original SpeccyDOS NMI goes through the existing 0066 M1 hook.
+    // Its firmware dispatches to user-installed code in SRAM at 2333h.
+    if (speccyDOS && !(speccyDOS->getControlRegister() & 0x40U))
+      return requestNMI();
+    return false;
   }
 
   void ZX128VM::reset(bool isColdReset)
@@ -1301,6 +1332,8 @@ namespace ZX128 {
     vmStatus_.selectedFloppyDrive =
         (speccyDOS ? speccyDOS->getDriveNumber() :
          betaDisk ? uint8_t(betaDisk->getSelectedDriveNumber()) : 0xFFU);
+    vmStatus_.videoCaptureDurationSeconds =
+        (videoCapture ? videoCapture->getRecordedDurationSeconds() : 0.0);
     vmStatus_.isPlayingDemo = isPlayingDemo;
     if (demoFile != (Ep128Emu::File *) 0 && !isRecordingDemo)
       stopDemoRecording(true);

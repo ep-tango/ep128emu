@@ -27,6 +27,7 @@
 
 #include "fldisp.hpp"
 #include "scale2x.hpp"
+#include "pixelart_grid.hpp"
 
 static int defaultFLTKEventCallback(void *userData, int event)
 {
@@ -803,9 +804,8 @@ namespace Ep128Emu {
 
   bool FLTKDisplay::drawPixelArtFrame(int x, int y, int width, int height)
   {
-    // The same 768x576 completed-frame line mapping as the screenshot path.
-    // All decoding and scaling is host-side; video recording/rewind/VM data
-    // continues to read the original 768-pixel compressed scanlines.
+    // Decode native row grids locally; recording and rewind retain the
+    // original compressed scanlines.
     try {
       scale2xInput.resize(768U * 576U);
       const bool isScale4x = (displayParameters.pixelArtScale == 4);
@@ -815,39 +815,30 @@ namespace Ep128Emu {
         return false;
       pixelArtViewport.resize(viewWidth * viewHeight);
       if (isScale4x) scale2xOutput.resize(1536U * 1152U);
+      PixelArt::NativeGrid grid;
+      grid.frame(lineBuffers);
       unsigned char indices[768];
-      std::memset(indices, 0, sizeof(indices));
-      for (size_t sy = 0; sy < 576U; sy++) {
-        const size_t lineNum = sy + 2U;
-        if (lineBuffers[lineNum]) {
-          const unsigned char *srcLine = (const unsigned char *) 0;
-          size_t srcBytes = 0;
-          lineBuffers[lineNum]->getLineData(srcLine, srcBytes);
-          decodeLine(indices, srcLine, srcBytes);
-        }
-        else if (sy == 0 || !lineBuffers[lineNum - 1U]) {
-          std::memset(indices, 0, sizeof(indices));
-        }
-        uint32_t *dstLine = &scale2xInput[sy * 768U];
-        for (size_t sx = 0; sx < 768U; sx++) {
-          const uint32_t rgb = colormap(indices[sx]);
+      for (unsigned sy = 0; sy < grid.height; sy++) {
+        const unsigned lineNum = grid.lineNumber(sy);
+        const unsigned char *data = 0; size_t bytes = 0;
+        if (lineBuffers[lineNum]) lineBuffers[lineNum]->getLineData(data, bytes);
+        if (data) decodeLine(indices, data, bytes);
+        else std::memset(indices, 0, sizeof(indices));
+        uint32_t *dstLine = &scale2xInput[size_t(sy) * 768];
+        const unsigned pitch = grid.pitch[sy];
+        for (unsigned sx = 0; sx < 768U / pitch; sx++) {
+          const uint32_t rgb = colormap(indices[sx * pitch]);
           dstLine[sx] = 0xFF000000U | (rgb >> 16)
                         | (rgb & 0x0000FF00U) | ((rgb & 255U) << 16);
         }
       }
-      if (isScale4x) {
-        if (!PixelArt::scale2x(scale2xInput.data(), 768U, 576U, 768U,
-                               scale2xOutput.data(), 1536U) ||
-            !PixelArt::scale2xViewport(
-                scale2xOutput.data(), 1536U, 1152U, 1536U,
-                pixelArtViewport.data(), viewWidth, viewHeight, viewWidth))
-          return false;
-      }
-      else if (!PixelArt::scale2xViewport(
-                   scale2xInput.data(), 768U, 576U, 768U,
-                   pixelArtViewport.data(), viewWidth, viewHeight, viewWidth)) {
+      const uint32_t zero = colormap(0);
+      const uint32_t blank = 0xFF000000U | (zero >> 16) |
+                             (zero & 0x0000FF00U) | ((zero & 255U) << 16);
+      if (!PixelArt::nativeViewport(scale2xInput.data(), grid,
+              isScale4x ? scale2xOutput.data() : (uint32_t *) 0,
+              pixelArtViewport.data(), viewWidth, viewHeight, isScale4x, blank))
         return false;
-      }
       // The virtual 2x/4x full raster has exactly the same pixels at
       // these sampling coordinates, but was never allocated. Drawing the
       // finished host-sized image directly avoids FLTK's costly 4x

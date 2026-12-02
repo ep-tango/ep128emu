@@ -42,6 +42,7 @@ namespace Ep128Emu {
       int       threadStatus;
       float     speedPercentage;
       bool      isPaused;
+      bool      isDemoRecordingPending;
       size_t    rewindFramesAvailable;
       size_t    rewindTimelinePosition;
       size_t    rewindTimelineLength;
@@ -78,6 +79,7 @@ namespace Ep128Emu {
     double          prvTime;
     double          nxtTime;
     VirtualMachine::VMStatus  vmStatus;
+    bool            demoRecordingPending;
     void            *userData;
     void            (*errorCallback)(void *userData_, const char *msg);
     void            (*processCallback)(void *userData_);
@@ -147,6 +149,9 @@ namespace Ep128Emu {
     void rewindClearHistory_();
     void rewindClearForwardHistory_();
     void rewindCaptureFrame_();
+    bool rewindRestoreFrame_(bool forward, bool renderFrame);
+    bool rewindRestorePreviousFrameImpl_(bool renderFrame);
+    bool rewindRestoreNextFrameImpl_(bool renderFrame);
     bool rewindRestorePreviousFrame_(bool renderFrame = true);
     bool rewindRestoreNextFrame_(bool renderFrame = true);
     static void rewindEncodeDelta_(std::vector<unsigned char>& out,
@@ -215,8 +220,8 @@ namespace Ep128Emu {
      * never destroys recorded-future history in a frozen timeline.
      */
     void setRewindHistoryLimit(size_t limitBytes_);
-    // T004 diagnostic/performance control: exact per-frame history capture.
-    // Disabling immediately clears history at the next VM-thread boundary.
+
+
     void setRewindCaptureUserEnabled(bool enabled);
     /*!
      * Terminate emulation thread. If 'waitFlag_' is true, it will also

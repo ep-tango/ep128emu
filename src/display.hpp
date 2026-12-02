@@ -193,7 +193,7 @@ namespace Ep128Emu {
      * If resetOutput is true, restoreRewindState() must also discard any
      * queued/previously buffered host frames before new line data is accepted.
      */
-    // Enable complete-frame mirrors only for Enterprise mounted IMG trial.
+    // Enable complete-frame mirrors for Enterprise mounted disk image rewind.
     virtual void setRewindFrameCaptureEnabled(bool enabled) { (void) enabled; }
     virtual bool getRewindState(RewindState& state) const;
     virtual bool restoreRewindState(const RewindState& state,

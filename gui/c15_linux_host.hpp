@@ -20,8 +20,8 @@ inline std::string bundledROMPathFromExecutable(
   if(slash==std::string::npos)
     throw std::runtime_error("Spectrum: Linux executable folder unavailable");
   std::string directory=exe.substr(0,slash);
-  // Generic release TAR: <root>/bin/ep128emu and <root>/SpeccyDOS or BetaDisk.
-  // A standalone trial may also place these folders next to its executable.
+
+
   if(directory.size()>=4 &&
      directory.compare(directory.size()-4,4,"/bin")==0)
     directory.resize(directory.size()-4);

@@ -808,6 +808,11 @@ namespace Ep128Emu {
     return false;
   }
 
+  bool VirtualMachine::getIsDemoRecordingPending() const
+  {
+    return false;
+  }
+
   bool VirtualMachine::getIsPlayingDemo() const
   {
     return false;
@@ -826,6 +831,16 @@ namespace Ep128Emu {
   bool VirtualMachine::getIsRewindDirectFrameRequired() const
   {
     return false;
+  }
+
+  void VirtualMachine::saveRewindState(File& f)
+  {
+    saveState(f);
+  }
+
+  size_t VirtualMachine::getRewindDeviceMemoryUsage() const
+  {
+    return 0;
   }
 
   uint64_t VirtualMachine::getRewindHostIOEpoch() const

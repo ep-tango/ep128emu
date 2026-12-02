@@ -1,5 +1,5 @@
-// EF07F: macOS experimental SpeccyDOS media staging.
-// Never mount or modify the user's original SDD; only an owned temp copy.
+
+
 #ifndef EP128EMU_SPECCYDOS_TRIAL_MEDIA_HPP
 #define EP128EMU_SPECCYDOS_TRIAL_MEDIA_HPP
 #if defined(__APPLE__) || defined(__linux__)
@@ -100,8 +100,8 @@ inline std::string stageSDDReadOnly(const std::string& source) {
   int err=std::ferror(f);std::fclose(f);
   if (err || n!=655360)
     throw std::runtime_error("EF07F supports only 80 tracks x 2 sides x 16 sectors x 256 bytes SDD");
-  // TOSEC/MAME SDD is side-major; FloppyDrive's raw geometry is
-  // track-major. Reorder a private clone, exactly as in EF07E E2E.
+
+
   std::vector<uint8_t> clone(n);
   for (size_t t=0;t<80;t++) for (size_t side=0;side<2;side++) {
     size_t from=(side*80+t)*4096, to=(t*2+side)*4096;
@@ -127,8 +127,8 @@ inline std::string stageSDDReadOnly(const std::string& source) {
 }
 } // namespace Ep128EmuSpeccyTrial
 #elif defined(WIN32)
-// Windows EF07H host adapter: bundled firmware beside EXE and an owned,
-// read-only temporary image; no access to the original SDD for writing.
+
+
 #include <windows.h>
 #include <FL/fl_utf8.h>
 #include <cstdio>
@@ -207,7 +207,7 @@ inline std::string stageSDDReadOnly(const std::string& source) {
   const int err=std::ferror(f);std::fclose(f);
   if(err || n!=655360) throw std::runtime_error("SpeccyDOS requires exact 80 tracks x 2 sides x 16 sectors x 256B SDD");
   std::vector<uint8_t> clone(n);
-  // SDD side-major -> internal FDD track-major, same Mac EF07F rule.
+
   for(size_t t=0;t<80;t++)for(size_t side=0;side<2;side++) {
     const size_t from=(side*80+t)*4096,to=(t*2+side)*4096;
     std::memcpy(clone.data()+to,input.data()+from,4096);

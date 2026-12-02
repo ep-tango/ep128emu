@@ -993,6 +993,53 @@ namespace Ep128ImgConv {
     delete[] buf;
   }
 
+  int ImageData::getPixelWidth() const
+  {
+    if ((videoMode & 0x0E) == 0x04)
+      return width << 3;
+    int pixels = width << ((videoMode & 0x0E) == 0x02 ? 4 : 3);
+    return pixels >> ((videoMode & 0x60) >> 5);
+  }
+
+  int ImageData::getPixelHeight() const
+  {
+    return height << (interlaceMode != 0 ? 1 : 0);
+  }
+
+  unsigned char ImageData::getPixelColor(long xc, long yc) const
+  {
+    if (xc < 0 || xc >= getPixelWidth() || yc < 0 || yc >= getPixelHeight())
+      return buf[9];
+    bool odd = (interlaceMode != 0 && (yc & 1L));
+    if (interlaceMode != 0)
+      yc >>= 1;
+    const unsigned char *pixels = (odd && videoData1 ? videoData1[yc] : videoData0[yc]);
+    int index;
+    if ((videoMode & 0x0E) == 0x04) {
+      const unsigned char *attrs = (odd && attribute1 ? attribute1[yc] : attribute0[yc]);
+      int a = attrs[xc >> 3];
+      index = ((pixels[xc >> 3] >> ((~xc) & 7)) & 1) ? (a & 15) : (a >> 4);
+    }
+    else {
+      int depth = (videoMode & 0x60) >> 5;
+      int value = pixels[(xc << depth) >> 3] >> ((~xc) & (7 >> depth));
+      if (depth == 3)
+        return (unsigned char) value;
+      if (depth == 0)
+        index = value & 1;
+      else if (depth == 1)
+        index = ((value >> 4) & 1) | ((value & 1) << 1);
+      else
+        index = ((value >> 6) & 1) | ((value >> 1) & 2)
+                  | ((value >> 2) & 4) | ((value & 1) << 3);
+    }
+    if (index >= 8) {
+      int bias = (odd && fixBias1 ? fixBias1[yc][0] : (fixBias0 ? fixBias0[yc][0] : 0));
+      return (unsigned char) ((bias << 3) | (index & 7));
+    }
+    return (odd && palette1 ? palette1[yc][index] : palette0[yc][index]);
+  }
+
   void ImageData::setBorderColor(int c)
   {
     buf[9] = (unsigned char) (c & 0xFF);
@@ -1936,7 +1983,8 @@ namespace Ep128ImgConv {
       throw Ep128Emu::Exception("invalid output format");
     }
     // TVC video modes are only valid when using TVC KEP output format
-    if ((outputFormat >= 50) != ((config.conversionType % 10) >= 7))
+    if ((outputFormat >= 50) !=
+        ((config.conversionType % 10) >= 7))
       throw Ep128Emu::Exception("invalid video mode for output format");
     if (outputFormat >= 2 && outputFormat <= 5) {
       // non-IVIEW formats do not support interlace

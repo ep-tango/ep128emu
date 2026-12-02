@@ -21,6 +21,7 @@
 #define EP128EMU_VM_HPP
 
 #include "ep128emu.hpp"
+#include <memory>
 #include "fileio.hpp"
 #include "bplist.hpp"
 #include "display.hpp"
@@ -77,7 +78,11 @@ namespace Ep128Emu {
     void            (*fileNameCallback)(void *userData, std::string& fileName);
     void            *fileNameCallbackUserData;
    public:
+    struct RewindDeviceState {
+      virtual ~RewindDeviceState() {}
+    };
     struct RewindRuntimeState {
+      std::shared_ptr<const RewindDeviceState> deviceState;
       uint32_t  cyclePhaseLow;
       int32_t   cyclePhaseHigh;
       std::vector<unsigned char> machineData;
@@ -113,6 +118,8 @@ namespace Ep128Emu {
       //   0x04000000: IDE drive 3 red LED is on (low priority)
       //   0x0C000000: IDE drive 3 red LED is on (high priority)
       uint32_t  floppyDriveLEDState;
+      // Capture-file timeline, not wall clock or host display FPS.
+      double    videoCaptureDurationSeconds = 0.0;
       // C12: guest-selected floppy drive (Spectrum: 0..3; 0xFF=none).
       // Read by GUI from the VM thread's published snapshot: never lock
       // the emulation thread for a modeless status-line repaint.
@@ -353,6 +360,15 @@ namespace Ep128Emu {
      * Set directory for files to be saved and loaded by the emulated machine.
      */
     virtual void setWorkingDirectory(const std::string& dirName_);
+    /*!
+     * Current runtime directory; independent of the saved GUI configuration.
+     * Read only while owning the VM thread or its lock.
+     */
+    const std::string& getWorkingDirectory() const
+    {
+      return fileIOWorkingDirectory;
+    }
+
     /*!
      * Set function to be called when the emulated machine tries to open a
      * file with unspecified name. 'fileName' should be set to the name of the
@@ -652,6 +668,8 @@ namespace Ep128Emu {
      * stopDemo().
      */
     virtual bool getIsRecordingDemo();
+    /*! Return true while an accepted demo request is waiting to start. */
+    virtual bool getIsDemoRecordingPending() const;
     /*!
      * Returns true if a demo is currently being played. The playback stops
      * when the end of the demo is reached, stopDemo() is called, any tape or
@@ -667,6 +685,9 @@ namespace Ep128Emu {
     virtual bool getIsRewindRestoreSupported() const;
     virtual unsigned int getRewindUnavailableReason() const;
     virtual bool getIsRewindDirectFrameRequired() const;
+    // Host-only checkpoints may share immutable device pages.
+    virtual void saveRewindState(File& f);
+    virtual size_t getRewindDeviceMemoryUsage() const;
     // External host-I/O boundaries must not be crossed by rewind snapshots.
     virtual uint64_t getRewindHostIOEpoch() const;
     virtual void setRewindRenderMode(bool enabled);

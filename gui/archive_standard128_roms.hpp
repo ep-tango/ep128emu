@@ -1,5 +1,5 @@
-// EF08N: deterministic, non-mutating resolver for temporary Drag & Run
-// Standard 128K firmware. Never combine ROMs from different directories.
+// Resolve a complete Standard 128K ROM set without combining directories.
+
 #ifndef EP128EMU_GUI_ARCHIVE_STANDARD128_ROMS_HPP
 #define EP128EMU_GUI_ARCHIVE_STANDARD128_ROMS_HPP
 #include <string>

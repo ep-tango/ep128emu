@@ -93,6 +93,13 @@ namespace Ep128Emu {
                             double x0, double y0, double x1, double y1,
                             bool oddFrame_);
     void copyFrameToRingBuffer();
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+    void updateHostPresentationRate();
+    Timer presentationTimer;
+    double nextPresentationTime;
+    double presentationInterval;
+    void *presentationMonitor;
+#endif
     static void fltkIdleCallback(void *userData_);
     // ----------------
     Colormap      colormap;

@@ -143,6 +143,10 @@ namespace Ep128Emu {
     }
   };
 
+#if defined(WIN32) && defined(EP128EMU_WINPACING)
+  // Process-start fallback switch shared by host audio, timer and display.
+  bool winPacingEnabled();
+#endif
   class Timer {
    private:
     uint64_t  startTime;

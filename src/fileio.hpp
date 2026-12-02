@@ -100,6 +100,7 @@ namespace Ep128Emu {
       EP128EMU_CHUNKTYPE_SID_STATE =      0x45508011,
       EP128EMU_CHUNKTYPE_SDEXT_STATE =    0x45508018,
       EP128EMU_CHUNKTYPE_MACHINE_TYPE =   0x45508019,
+      EP128EMU_CHUNKTYPE_2DFX_STATE =     0x4550801A,
       EP128EMU_CHUNKTYPE_ZXMEM_STATE =    0x45508020,
       EP128EMU_CHUNKTYPE_ZXIO_STATE =     0x45508021,
       EP128EMU_CHUNKTYPE_ZXAY3_STATE =    0x45508022,
@@ -147,6 +148,8 @@ namespace Ep128Emu {
     int getMachineType() const;
     static const char *getMachineTypeName(int machineType);
     bool hasChunkType(ChunkType type) const;
+    // Read a unique chunk after validating the complete file, without applying it.
+    bool getChunkData(ChunkType chunkType, Buffer& output) const;
     void processAllChunks();
     void writeFile(const char *fileName, bool useHomeDirectory = false,
                    bool enableCompression = false);

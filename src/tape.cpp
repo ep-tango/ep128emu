@@ -589,30 +589,101 @@ namespace Ep128Emu {
       samplesRemaining(0),
       leaderSampleCnt(0),
       chunkBytesRemaining(0),
-      chunkCnt(0)
+      chunkCnt(0),
+      chunkArray(),
+      chunkCount(128)
   {
     if (fileName == (char *) 0 || fileName[0] == '\0')
       throw Exception("invalid tape file name");
     f = fileOpen(fileName, "rb");
     if (!f)
       throw Exception("error opening tape file");
-    bool    isEPTEFile = false;
-    if (std::fseek(f, 0L, SEEK_END) >= 0) {
-      if (std::ftell(f) >= 512L) {
-        std::fseek(f, 128L, SEEK_SET);
-        for (int i = 0; i < 32; i++) {
-          if (std::fgetc(f) != int(epteFileMagic[i]))
-            break;
-          if (i == 31)
-            isEPTEFile = true;
+    // Keep the existing EPTE offsets, but also accept TAPir files which
+    // contain a compact list of chunk groups (each with 00 6A + block count).
+    // Unlike the historical upstream parser, all group/block offsets and the
+    // 128-entry output table are checked before they can be used.
+    try {
+      if (std::fseek(f, 0L, SEEK_END) < 0)
+        throw Exception("invalid tape file header");
+      const long n = std::ftell(f);
+      if (n < 512L || uint64_t(n - 512L) > 0xFFFFFFFFULL)
+        throw Exception("invalid tape file header");
+      const size_t fileSize = size_t(n);
+      uint8_t header[512];
+      if (std::fseek(f, 0L, SEEK_SET) < 0 ||
+          std::fread(header, 1U, sizeof(header), f) != sizeof(header))
+        throw Exception("invalid tape file header");
+      bool isEPTE = true;
+      for (size_t i = 0; i < 32U; i++) {
+        if (header[128U + i] != uint8_t(epteFileMagic[i])) {
+          isEPTE = false;
+          break;
         }
       }
+      const bool isTAPir = (!isEPTE && n >= 515L &&
+                            std::fseek(f, 512L, SEEK_SET) == 0 &&
+                            std::fgetc(f) == 0x00 &&
+                            std::fgetc(f) == 0x6A);
+      if (!isEPTE && !isTAPir)
+        throw Exception("invalid tape file header");
+      uint32_t groupOffsets[128];
+      for (size_t i = 0; i < 128U; i++) {
+        const size_t b = i * 4U;
+        groupOffsets[i] = uint32_t(header[b]) |
+                          (uint32_t(header[b + 1U]) << 8) |
+                          (uint32_t(header[b + 2U]) << 16) |
+                          (uint32_t(header[b + 3U]) << 24);
+        chunkArray[i] = groupOffsets[i];
+      }
+      if (isTAPir) {
+        chunkCount = 0U;
+        for (size_t i = 0; i < 127U; i++) {
+          if (i > 0U && groupOffsets[i] == 0U)
+            break;
+          const size_t first = size_t(groupOffsets[i]) + 512U;
+          const size_t last = (groupOffsets[i + 1U] != 0U
+                               ? size_t(groupOffsets[i + 1U]) + 512U
+                               : fileSize);
+          if (first < 512U || first >= last || last > fileSize)
+            throw Exception("invalid TAPir group offsets");
+          size_t pos = first;
+          while (pos < last) {
+            if (last - pos < 3U ||
+                std::fseek(f, long(pos), SEEK_SET) < 0 ||
+                std::fgetc(f) != 0x00 || std::fgetc(f) != 0x6A)
+              throw Exception("invalid TAPir chunk header");
+            const int blockCount = std::fgetc(f);
+            if (blockCount == EOF || chunkCount >= 128U)
+              throw Exception("invalid TAPir chunk table");
+            chunkArray[chunkCount++] = uint32_t(pos - 512U);
+            pos += 3U;
+            // A FF terminator is treated like the historical implementation:
+            // read precisely the first block, then proceed to the next chunk.
+            const unsigned blocks = (blockCount == 0xFF ? 1U
+                                     : unsigned(blockCount));
+            for (unsigned k = 0U; k < blocks; k++) {
+              if (pos >= last || std::fseek(f, long(pos), SEEK_SET) < 0)
+                throw Exception("truncated TAPir data block");
+              const int lenByte = std::fgetc(f);
+              if (lenByte == EOF)
+                throw Exception("truncated TAPir data block");
+              const size_t count = (lenByte ? size_t(lenByte) : 256U);
+              if (count + 3U > last - pos)
+                throw Exception("truncated TAPir data block");
+              pos += count + 3U;   // one size byte, payload, two CRC bytes
+            }
+          }
+        }
+        if (!chunkCount)
+          throw Exception("empty TAPir tape");
+      }
+      this->seek(0.0);
     }
-    if (!isEPTEFile) {
+    catch (...) {
       std::fclose(f);
-      throw Exception("invalid tape file header");
+      f = (std::FILE *) 0;
+      throw;
     }
-    this->seek(0.0);
   }
 
   Tape_EPTE::~Tape_EPTE()
@@ -678,19 +749,11 @@ namespace Ep128Emu {
         // next chunk
         size_t  startPos = 0;
         size_t  endPos = 0;
-        if (chunkCnt < 128) {
-          std::fseek(f, long(chunkCnt << 2), SEEK_SET);
-          startPos = size_t(std::fgetc(f) & 0xFF);
-          startPos |= (size_t(std::fgetc(f) & 0xFF) << 8);
-          startPos |= (size_t(std::fgetc(f) & 0xFF) << 16);
-          startPos |= (size_t(std::fgetc(f) & 0xFF) << 24);
-          if (++chunkCnt < 128) {
-            endPos = size_t(std::fgetc(f) & 0xFF);
-            endPos |= (size_t(std::fgetc(f) & 0xFF) << 8);
-            endPos |= (size_t(std::fgetc(f) & 0xFF) << 16);
-            endPos |= (size_t(std::fgetc(f) & 0xFF) << 24);
-          }
-          std::fseek(f, long(startPos + 512), SEEK_SET);
+        if (chunkCnt < chunkCount) {
+          startPos = size_t(chunkArray[chunkCnt]);
+          if (++chunkCnt < chunkCount)
+            endPos = size_t(chunkArray[chunkCnt]);
+          std::fseek(f, long(startPos + 512U), SEEK_SET);
         }
         if (endPos > startPos)
           chunkBytesRemaining = endPos - startPos;

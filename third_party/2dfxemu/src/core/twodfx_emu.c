@@ -77,7 +77,14 @@ struct twodfx_emu {
   twodfx_address_descriptor active_patterns[64], active_tilesets[64];
   twodfx_tilemap_descriptor active_tilemaps[32];
   twodfx_3d_scene scene3d;
+  uint8_t rewind_dirty[TWODFX_EMU_RESOURCE_BYTES / 4096u / 8u];
 };
+
+static void resource_write(twodfx_emu *d, uint32_t address, uint8_t value) {
+  address &= TWODFX_EMU_RESOURCE_BYTES - 1u;
+  d->ram[address] = value;
+  d->rewind_dirty[address >> 15] |= (uint8_t)(1u << ((address >> 12) & 7u));
+}
 
 #include "twodfx_pointer.inc"
 static uint32_t addr23(const uint8_t *p) {
@@ -151,7 +158,7 @@ static int zx1_decompress(twodfx_emu *d, uint32_t src, uint32_t dst,
       len = zx1_gamma(&in);
       if (len == 0 || len > TWODFX_EMU_RESOURCE_BYTES-size || in.bad) break;
       for (i = 0; i < len && !in.bad; ++i)
-        { uint8_t value=zx1_byte(&in);d->ram[(dst+size++)&0x7fffff]=source_to_internal(value,format); }
+        { uint8_t value=zx1_byte(&in);resource_write(d,dst+size++,source_to_internal(value,format)); }
       if (in.bad) break;
       phase = zx1_bit(&in) ? 2 : 1;
     } else {
@@ -173,7 +180,7 @@ static int zx1_decompress(twodfx_emu *d, uint32_t src, uint32_t dst,
       if (in.bad || len == 0 || off == 0 || off > size ||
           len > TWODFX_EMU_RESOURCE_BYTES-size) break;
       for (i = 0; i < len; ++i) {
-        d->ram[(dst+size)&0x7fffff] = d->ram[(dst+size-off)&0x7fffff];
+        resource_write(d,dst+size,d->ram[(dst+size-off)&0x7fffff]);
         ++size;
       }
       phase = zx1_bit(&in) ? 2 : 0;
@@ -219,6 +226,7 @@ static void service_resource_jobs(twodfx_emu *d) {
     int ok;
     if (job.format == 3) {
       memset(d->ram, 0, TWODFX_EMU_RESOURCE_BYTES);
+      memset(d->rewind_dirty, 255, sizeof d->rewind_dirty);
       n = TWODFX_EMU_RESOURCE_BYTES;
       ok = 1;
     } else ok = zx1_decompress(d, job.source, job.destination, job.format, &n);
@@ -272,6 +280,7 @@ static void clear_application(twodfx_emu *d) {
   egg_stop(d);
   pointer_reset(d,1);d->logo_small=0;d->rng_state=0x9e3779b9u;
   memset(d->ram, 0, TWODFX_EMU_RESOURCE_BYTES);
+  memset(d->rewind_dirty, 255, sizeof d->rewind_dirty);
   memset(d->frame_colour, 0, TWODFX_FRAME_PIXELS);
   memset(d->frame_coverage, 0, TWODFX_FRAME_PIXELS);
   memset(d->shadow_spt, 0, sizeof d->shadow_spt);
@@ -456,7 +465,9 @@ static void ctrl_commit(twodfx_emu *d) {
     unsigned i = c - 0x54;
     uint16_t y = (uint16_t)(((uint16_t)d->params[0] << 8) | d->params[1]);
     d->raster_lines[i] = y <= 311 ? y : 0;
-    d->raster_pending &= (uint8_t)~(1u << i);
+    /* FW 1.1.4 handbook: reprogramming/disabling a comparator does not
+       acknowledge an already latched raster IRQ.  Only CLEAR_RASTER_INT,
+       SYS_RESET or machine reset may release this sticky request. */
   } else if (c == 0x90) {
     d->logo_x = (uint16_t)((((uint16_t)(d->params[0] >> 1) & 3u) << 8) | d->params[1]);
     d->logo_y = (uint16_t)((((uint16_t)d->params[0] & 1u) << 8) | d->params[2]);
@@ -519,7 +530,7 @@ void twodfx_emu_write_f9(twodfx_emu *d, uint8_t value) {
         if (!d->upload_remain) d->upload_remain = 65536;
       }
     } else if (d->upload_remain) {
-      d->ram[d->upload_addr & (TWODFX_EMU_RESOURCE_BYTES-1)] = source_to_internal(value, d->upload_convert);
+      resource_write(d,d->upload_addr,source_to_internal(value,d->upload_convert));
       d->upload_addr++;
       if (!--d->upload_remain) clear_sessions(d);
     }
@@ -585,8 +596,9 @@ uint8_t twodfx_emu_read_f8(const twodfx_emu *d) {
   if (!d) return 0xff;
   if (d->awake) status &= (uint8_t)~(1u << 6);
   status &= (uint8_t)~((uint8_t)(d->raster_pending & 15u) << 1);
-  /* Sticky queue overflow shares active-low STATUS5 with render overrun.
-     Execution-duration overruns are not synthesized by this device model. */
+  /* Sticky resource FIFO overflow and measured-reference CBh benchmark
+     share active-low STATUS5. Arbitrary-scene execution duration and the
+     finite MCU input-event queue are NOT modelled. */
   if (d->overrun_pending) status &= (uint8_t)~0x20u;
   if (d->collision_reported) status &= (uint8_t)~0x80u;
   return status;
@@ -1025,6 +1037,16 @@ void twodfx_emu_vsync(twodfx_emu *d) {
     twodfx_3d_latch(&d->scene3d);
     pointer_latch(d);
     render_frame(d);
+    /* Original 1.1.4 firmware handbook, CBh benchmark (PDF pp137-138):
+       this built-in static ARC/PIE scene takes 43,100 us on both
+       Enterprise and TVC. It exceeds the 20,000 us/50 fps and
+       40,000 us/25 fps budgets. This measured reference only latches
+       STATUS5 after the completed frame; guest 53h clears it until the
+       next accepted CBh frame. Do NOT infer timing of arbitrary scenes
+       from the host CPU wall clock or fake the hardware READY pulse. */
+    if (d->egg_id == (0xcbu - 0xc0u) &&
+        43100u > (d->fps == 25u ? 40000u : 20000u))
+      d->overrun_pending = 1u;
     d->collision_pending = detect_collision(d);
     d->collision_ready = 1;
   }
@@ -1375,6 +1397,12 @@ static uint32_t snapshot_crc32(const uint8_t *b, size_t n) {
   }
   return ~crc;
 }
+int twodfx_emu_restore_cold_frame_count(twodfx_emu *d, uint64_t frames) {
+  if (!d || d->started || d->awake || d->terminal || d->engine || d->session)
+    return 0;
+  d->video_frames = frames;
+  return 1;
+}
 size_t twodfx_emu_snapshot_size(void) {
   twodfx_emu d;
   snapshot_io s;
@@ -1595,4 +1623,84 @@ int twodfx_emu_get_projection(const twodfx_emu *d,int active,
   p=active?&d->scene3d.projection_active:&d->scene3d.projection_shadow;
   out->fx=p->fx;out->fy=p->fy;out->near_z=p->near_z;out->far_z=p->far_z;
   return 1;
+}
+
+/* Process-local rewind pages. Never persisted or accepted from file input.
+ * Control pointers and tracking bits are not checkpoint data. */
+#define REWIND_PAGE 4096u
+#define REWIND_CONTROL_BYTES offsetof(twodfx_emu, rewind_dirty)
+#define REWIND_CONTROL_PAGES ((REWIND_CONTROL_BYTES + REWIND_PAGE - 1u) / REWIND_PAGE)
+#define REWIND_RAM_PAGES (TWODFX_EMU_RESOURCE_BYTES / REWIND_PAGE)
+#define REWIND_FRAME_PAGES ((TWODFX_FRAME_PIXELS + REWIND_PAGE - 1u) / REWIND_PAGE)
+unsigned twodfx_emu_rewind_page_count(void) {
+  return REWIND_CONTROL_PAGES + REWIND_RAM_PAGES + 2u * REWIND_FRAME_PAGES;
+}
+static uint8_t *rewind_page_region(twodfx_emu *d, unsigned page, size_t *length) {
+  size_t offset;
+  if (page < REWIND_CONTROL_PAGES) {
+    offset = (size_t)page * REWIND_PAGE;
+    *length = REWIND_CONTROL_BYTES - offset;
+    if (*length > REWIND_PAGE) *length = REWIND_PAGE;
+    return (uint8_t *)d + offset;
+  }
+  page -= REWIND_CONTROL_PAGES;
+  if (page < REWIND_RAM_PAGES) {
+    *length = REWIND_PAGE;
+    return d->ram + (size_t)page * REWIND_PAGE;
+  }
+  page -= REWIND_RAM_PAGES;
+  if (page < 2u * REWIND_FRAME_PAGES) {
+    uint8_t *data = page < REWIND_FRAME_PAGES ? d->frame_colour : d->frame_coverage;
+    page %= REWIND_FRAME_PAGES;
+    offset = (size_t)page * REWIND_PAGE;
+    *length = TWODFX_FRAME_PIXELS - offset;
+    if (*length > REWIND_PAGE) *length = REWIND_PAGE;
+    return data + offset;
+  }
+  *length = 0;
+  return NULL;
+}
+int twodfx_emu_rewind_page_dirty(const twodfx_emu *d, unsigned page) {
+  if (!d || page >= twodfx_emu_rewind_page_count()) return 0;
+  if (page >= REWIND_CONTROL_PAGES && page < REWIND_CONTROL_PAGES + REWIND_RAM_PAGES) {
+    page -= REWIND_CONTROL_PAGES;
+    return (d->rewind_dirty[page >> 3] >> (page & 7u)) & 1u;
+  }
+  return 1; /* Small control/frame regions are compared for exact sharing. */
+}
+int twodfx_emu_rewind_read_page(const twodfx_emu *d, unsigned page, void *out) {
+  size_t n;
+  uint8_t *data;
+  if (!d || !out) return 0;
+  data = rewind_page_region((twodfx_emu *)d, page, &n);
+  if (!data) return 0;
+  memset(out, 0, REWIND_PAGE);
+  memcpy(out, data, n);
+  if (page < REWIND_CONTROL_PAGES) {
+    const size_t pointers[] = {offsetof(twodfx_emu,ram), offsetof(twodfx_emu,frame_colour),
+                              offsetof(twodfx_emu,frame_coverage)};
+    const size_t start = (size_t)page * REWIND_PAGE;
+    unsigned i;
+    for (i = 0; i < 3; ++i) {
+      size_t k;
+      for (k = 0; k < sizeof(void *); ++k)
+        if (pointers[i]+k >= start && pointers[i]+k < start+REWIND_PAGE)
+          ((uint8_t *)out)[pointers[i]+k-start] = 0;
+    }
+  }
+  return 1;
+}
+int twodfx_emu_rewind_write_page(twodfx_emu *d, unsigned page, const void *in) {
+  size_t n;
+  uint8_t *data, *ram, *colour, *coverage;
+  if (!d || !in) return 0;
+  data = rewind_page_region(d, page, &n);
+  if (!data) return 0;
+  ram=d->ram; colour=d->frame_colour; coverage=d->frame_coverage;
+  memcpy(data, in, n);
+  d->ram=ram; d->frame_colour=colour; d->frame_coverage=coverage;
+  return 1;
+}
+void twodfx_emu_rewind_clean(twodfx_emu *d) {
+  if (d) memset(d->rewind_dirty, 0, sizeof d->rewind_dirty);
 }

@@ -1,6 +1,6 @@
-// EF07A isolated SpeccyDOS peripheral model.
-// Behaviour researched against MAME speccydos.cpp (BSD-3-Clause),
-// the original SpeccyDOS manual, and X128. No upstream code copied.
+
+
+
 #include "speccydos.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -123,8 +123,8 @@ namespace ZX128 {
       // firmware LIST* fails although host-side reads (manually spun)
       // work. This only runs on the optional expansion.
       drives[value & 3U].motorOn();
-      // Density bit is recorded here; WD177x legacy core does not yet
-      // distinguish FM from MFM track encoding (EF07 acceptance blocker).
+
+
       singleDensity = ((value & 0x80U) != 0U);
       romSelected = ((value & 0x40U) == 0U &&
                      (value & 0x08U) != 0U);
@@ -144,11 +144,11 @@ namespace ZX128 {
          ledActivityTicks[controlRegister & 3U] = 81U;
          controller.writeCommandRegister(value);
          if ((value & 0x80U) == 0U) {
-           // WD1770 rates: 6/12/20/30 ms; WD1772 rates: 6/12/2/3 ms
-           // for Type-I r1:r0 = 00/01/10/11 (validated against
-           // Hatari/EmuTOS and WD1772 documentation, EF07G).
-           // The shared controller performs the head step immediately;
-           // the optional SpeccyDOS overlay only extends BUSY.
+
+
+
+
+
            const uint8_t wd1770Ms[4] = {6U, 12U, 20U, 30U};
            const uint8_t wd1772Ms[4] = {6U, 12U, 2U, 3U};
            const uint8_t *delayMs = (wd1772Firmware ? wd1772Ms : wd1770Ms);

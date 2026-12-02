@@ -177,9 +177,17 @@ namespace CPC464 {
         uint32_t  sectorSize = uint32_t(0x80U << (buf[(j << 3) + 27] & 0x07));
         uint32_t  dataSize =
             uint32_t(buf[(j << 3) + 30]) | (uint32_t(buf[(j << 3) + 31]) << 8);
+        const uint8_t st1 = buf[(j << 3) + 28] & 0xA5U;
+        const uint8_t st2 = buf[(j << 3) + 29] & 0x61U;
+        // Extended DSK can contain intentionally malformed/weak sector data
+        // with a Data Error in ST1 or ST2. Preserve the old strict check for
+        // normal sectors; the full track-length boundary is checked below.
+        // Upstream accidentally checked ST1 twice: ST2 bit 5 matters too.
+        const bool dataError = ((st1 | st2) & 0x20U) != 0U;
         if (dataSize < 1U ||
             ((dataSize & (sectorSize - 1U)) != 0U &&
-             !(dataSize >= 0x1000U && dataSize < sectorSize))) {
+             !(dataSize >= 0x1000U && dataSize < sectorSize) &&
+             !dataError)) {
           throw Ep128Emu::Exception("invalid sector header "
                                     "in CPC disk image file");
         }
@@ -189,10 +197,8 @@ namespace CPC464 {
         sectorTableBuf[sectorTableBufPos].sideNum = buf[(j << 3) + 25];
         sectorTableBuf[sectorTableBufPos].sectorNum = buf[(j << 3) + 26];
         sectorTableBuf[sectorTableBufPos].sectorSizeCode = buf[(j << 3) + 27];
-        sectorTableBuf[sectorTableBufPos].statusRegister1 =
-            buf[(j << 3) + 28] & 0xA5;
-        sectorTableBuf[sectorTableBufPos].statusRegister2 =
-            buf[(j << 3) + 29] & 0x61;
+        sectorTableBuf[sectorTableBufPos].statusRegister1 = st1;
+        sectorTableBuf[sectorTableBufPos].statusRegister2 = st2;
         filePos = filePos + size_t(dataSize);
         if (filePos > nextFilePos) {
           throw Ep128Emu::Exception("unexpected end of track data "

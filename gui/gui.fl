@@ -105,6 +105,7 @@ class Ep128EmuGUI {open
   decl {bool oldTapeReadOnlyFlag;} {}
   decl {long oldTapePosition;} {}
   decl {uint32_t functionKeyState;} {}
+  decl {int functionKeyOwner[4];} {}
   decl {int tapeButtonState;} {}
   decl {int oldTapeButtonState;} {}
   decl {std::string demoRecordFileName;} {}
@@ -114,6 +115,10 @@ class Ep128EmuGUI {open
   decl {bool debugWindowShowFlag;} {}
   decl {bool debugWindowOpenFlag;} {}
   decl {bool browseFileWindowShowFlag;} {}
+  decl {Ep128EmuNativePicker::Gate nativePickerGate;} {}
+  decl {int showNativeFileChooser();} {}
+  decl {void c09DiskPanelRefresh_();} {}
+
   decl {std::atomic<bool> guestFileIOPickerActive;} {}
   decl {int browseFileStatus;} {}
   decl {Fl_Native_File_Chooser *browseFileWindow;} {}
@@ -133,6 +138,17 @@ class Ep128EmuGUI {open
   decl {std::string loadFileDirectory;} {}
   decl {std::string tapeImageDirectory;} {}
   decl {std::string diskImageDirectory;} {}
+  decl {Ep128EmuDiskFolderHistory diskImageFolderHistory;} {}
+  decl {unsigned int legacyFloppyFolderGroup() const;} {public
+  }
+  decl {bool browseDiskImage(std::string& fileName, unsigned int family, unsigned int drive, const char *pattern, const char *title);} {public
+  }
+  decl {void c09DiskPanelOpen_(bool restoreFocusAfterDisable);} {public
+  }
+  decl {void c09DiskPanelClose_(bool restoreFocus);} {public
+  }
+  decl {static void c09DiskPanelTick_(void *userData);} {public
+  }
   decl {std::string romImageDirectory;} {}
   decl {std::string speccyDOSMountedSDDPath;} {}
   decl {bool speccyDOSWriteProtect;} {}
@@ -140,6 +156,12 @@ class Ep128EmuGUI {open
   decl {std::string betaDiskTemporaryDiskFile;} {}
   decl {std::string c09SpeccyImagePath[4];} {}
   decl {std::string c09BetaImagePath[4];} {}
+  decl {Ep128EmuZXRemount::State c09RememberedMedia;} {}
+  decl {std::string c09ActiveROMHash;} {}
+  decl {bool c09GracefulMediaStop;} {}
+  decl {void captureRememberedZXMedia();} {}
+  decl {std::string restoreRememberedZXMedia(unsigned family, const std::vector<uint8_t>& rom);} {}
+
   decl {bool c09SpeccyWriteProtect[4];} {}
   decl {bool c09BetaWriteProtect[4];} {}
   decl {int betaDOSInputStep;} {}
@@ -394,6 +416,8 @@ class Ep128EmuGUI {open
   decl {static void menuCallback_Machine_DeleteCPs(Fl_Widget *o, void *v);} {}
   decl {static void menuCallback_Machine_TapeClose(Fl_Widget *o, void *v);} {}
   decl {static void menuCallback_Machine_Reset(Fl_Widget *o, void *v);} {}
+  decl {static void menuCallback_Machine_NMI(Fl_Widget *o, void *v);} {}
+  decl {static void menuCallback_Machine_DiskMagic(Fl_Widget *o, void *v);} {}
   decl {static void menuCallback_Machine_ColdReset(Fl_Widget *o, void *v);} {}
   decl {static void menuCallback_Machine_ResetFreqs(Fl_Widget *o, void *v);} {}
   decl {static void menuCallback_Machine_ResetAll(Fl_Widget *o, void *v);} {}

@@ -159,15 +159,15 @@ namespace Ep128 {
     uint8_t   singleStepMode;
     int32_t   singleStepModeNextAddr;
     bool      tapeCallbackFlag;
-    // EF04C: purely host-side motor inertia, counted in source tape samples.
-    // Not part of the public snapshot format (preserved via rewind runtime).
+    // Host-side motor inertia, counted in source tape samples.
+    // Preserved by rewind, not the public snapshot format.
     uint32_t  tapeMotorSpinUpDelayMs;
     uint32_t  tapeSpinUpSamplesRemaining;
     bool      tapeSpinUpRewindRestored;
     // True when a real DAVE REM edge already armed the countdown this run.
     bool      tapeSpinUpRemoteArmed;
-    // EF04G: sound-only REM debounce. The emulated tape motor remains
-    // electrically immediate, including the accepted 0.34 spin-up timing.
+    // Sound-only REM debounce; the emulated motor remains electrically immediate.
+
     uint32_t  tapeRelayReleaseDelayMs;
     uint32_t  tapeRelayPendingNickCycles;
     uint32_t  tapeRelayEngagementCount;
@@ -175,7 +175,7 @@ namespace Ep128 {
     // bit 0: 1 if remote 1 is on
     // bit 1: 1 if remote 2 is on
     uint8_t   remoteControlState;
-    // EF05: portable Centronics-style printer; Z80 writer never does host I/O.
+    // Portable Centronics-style printer; the guest writer never performs host I/O.
     uint8_t   printerDataLatch;
     bool      printerStrobeActive;
     bool      printerCaptureEnabled;
@@ -186,6 +186,7 @@ namespace Ep128 {
     uint32_t  soundOutputSignal;
     uint32_t  externalDACOutput;
     Ep128Emu::File  *demoFile;
+    Ep128Emu::File  *demoRecordPendingFile;
     // contains demo data, which is the emulator version number as a 32-bit
     // integer ((MAJOR << 16) + (MINOR << 8) + PATCHLEVEL), followed by a
     // sequence of events in the following format:
@@ -258,6 +259,7 @@ namespace Ep128 {
     uint8_t   mouseWheelDelta;          // b0..b3: vertical, b4..b7: horizontal
 #ifdef ENABLE_A02_2DFX
     Ep128Emu::A02TwoDFX a02Device;
+    bool a02DemoStatePresent;
     void      a02UpdateIRQ();
 #endif
 #ifdef ENABLE_SDEXT
@@ -345,7 +347,11 @@ namespace Ep128 {
 #ifdef ENABLE_RESID
     static void sidCallback(void *userData);
 #endif
+    void startDemoRecording(Ep128Emu::File& f);
     void stopDemoPlayback();
+#ifdef ENABLE_A02_2DFX
+    void a02ConnectPorts();
+#endif
     void stopDemoRecording(bool writeFile_);
     uint8_t checkSingleStepModeBreak();
     void spectrumEmulatorNMI_AttrWrite(uint32_t addr, uint8_t value);
@@ -368,6 +374,9 @@ namespace Ep128 {
     bool getA02EngineActive() const { return a02Device.engineActive(); }
     uint8_t getA02StatusSnapshot() const { return a02Device.statusSnapshot(); }
     void setA02Enabled(bool enabled);
+    // Called by the validated file loader; no guest cycles or port writes.
+    void restoreA02Snapshot(Ep128Emu::A02TwoDFX *state,
+                            uint32_t phaseLow, int32_t phaseHigh);
 #endif
     /*!
      * Run emulation for the specified number of microseconds.
@@ -695,6 +704,11 @@ namespace Ep128 {
      * are not saved.
      */
     virtual void saveState(Ep128Emu::File&);
+    virtual void saveRewindState(Ep128Emu::File&);
+    virtual size_t getRewindDeviceMemoryUsage() const;
+   private:
+    void saveState_(Ep128Emu::File&, bool includeDevice);
+   public:
     /*!
      * Save clock frequency and timing settings.
      */
@@ -706,15 +720,17 @@ namespace Ep128 {
      */
     virtual void registerChunkTypes(Ep128Emu::File&);
     /*!
-     * Start recording a demo to the file object, which will be used until
+     * Start recording, or wait until all open FILE: channels are closed.
+     * The file object must remain alive while waiting or recording, until
      * the recording is stopped for some reason.
-     * Implies calling saveMachineConfiguration() and saveState() first.
+     * The initial snapshot is saved only when recording actually starts.
      */
     virtual void recordDemo(Ep128Emu::File&);
     /*!
      * Stop playing or recording demo.
      */
     virtual void stopDemo();
+    virtual bool getIsDemoRecordingPending() const;
     /*!
      * Returns true if a demo is currently being recorded. The recording stops
      * when stopDemo() is called, any tape or disk I/O is attempted, clock

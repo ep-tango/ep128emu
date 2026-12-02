@@ -685,7 +685,8 @@ namespace Ep128 {
 #ifdef ENABLE_A02_2DFX
     // Compose before advancing HSYNC so the current raw line is stable.
     buf = vm.a02Device.composeLine(buf, &nBytes,
-                                    vm.nick.getA02CurrentPalette());
+                                    vm.nick.getA02CurrentPalette(),
+                                    vm.nick.getA02ExternalColourGate());
 #endif
     if (vm.getIsDisplayEnabled())
       vm.display.drawLine(buf, nBytes);
@@ -728,6 +729,7 @@ namespace Ep128 {
 
   void Ep128VM::stopDemoRecording(bool writeFile_)
   {
+    demoRecordPendingFile = (Ep128Emu::File *) 0;
     isRecordingDemo = false;
     setCallback(&demoRecordCallback, this, false);
     if (writeFile_ && demoFile != (Ep128Emu::File *) 0) {
@@ -837,7 +839,12 @@ namespace Ep128 {
         do {
           daveCyclesRemaining -= (int64_t(1) << 32);
           soundOutputSignal = dave.runOneCycle();
-          sendAudioOutput(soundOutputSignal + externalDACOutput);
+          // NICK control port 80h bit 7 disables the built-in speaker.
+          // The external DAC is still audible. Read NICK's own saved
+          // register instead of duplicating state outside its snapshot.
+          sendAudioOutput((nick.readPortDebug(0) & 0x80U)
+                          ? externalDACOutput
+                          : (soundOutputSignal + externalDACOutput));
         } while (EP128EMU_UNLIKELY(daveCyclesRemaining >= 0L));
       }
       cpuCyclesRemaining += cpuCyclesPerNickCycle;
@@ -1160,12 +1167,21 @@ namespace Ep128 {
 #ifdef ENABLE_A02_2DFX
   void Ep128VM::setA02Enabled(bool enabled)
   {
+    if (isRecordingDemo || isPlayingDemo)
+      throw Ep128Emu::Exception("cannot switch 2DFX while recording or playing a demo");
     if (a02Device.enabled() == enabled)
       return;
     // GUI takes the VMThread lock before entering this method. Never leave
     // host RRAM, pending raster IRQ or an old rewind epoch after switch.
     a02Device.setEnabled(enabled);
     ++rewindHostIOEpoch;
+    a02ConnectPorts();
+    a02UpdateIRQ();
+  }
+
+  void Ep128VM::a02ConnectPorts()
+  {
+    const bool enabled = a02Device.enabled();
     ioPorts.setReadCallback(0xF8, 0xF9,
                             enabled ? &a02PortReadCallback : 0, this, 0x00);
     ioPorts.setDebugReadCallback(0xF8, 0xF9,
@@ -1173,8 +1189,31 @@ namespace Ep128 {
                                  this, 0x00);
     ioPorts.setWriteCallback(0xF8, 0xF9,
                              enabled ? &a02PortWriteCallback : 0, this, 0x00);
-    // Deassert the external active-low pin, never disturb NICK's INT1.
+  }
+
+  void Ep128VM::restoreA02Snapshot(Ep128Emu::A02TwoDFX *state,
+                                   uint32_t phaseLow, int32_t phaseHigh)
+  {
+
+
+
+    if (!state && rewindRestoreMode)
+      return;
+    a02DemoStatePresent = (state != 0);
+    if (state) {
+      a02Device.swapSnapshot(*state);
+      nickCyclesRemainingL = phaseLow;
+      nickCyclesRemainingH = phaseHigh;
+      a02ConnectPorts();
+    }
+    else if (!rewindRestoreMode) {
+      // A legacy file carries no card state. Never retain stale resources.
+      a02Device.reset();
+    }
+    // DAVE's saved pin level is already restored; an equal level creates no edge.
     a02UpdateIRQ();
+    if (!rewindRestoreMode)
+      ++rewindHostIOEpoch;
   }
 
   void Ep128VM::a02UpdateIRQ()
@@ -1187,7 +1226,8 @@ namespace Ep128 {
   uint8_t Ep128VM::a02PortReadCallback(void *userData, uint16_t addr)
   {
     Ep128VM& vm = *reinterpret_cast<Ep128VM *>(userData);
-    if (vm.isPlayingDemo || vm.isRecordingDemo)
+    // Legacy demos were recorded with the expansion bus disconnected.
+    if (vm.isPlayingDemo && !vm.a02DemoStatePresent)
       return 0xFF;
     uint8_t value = vm.a02Device.read(addr);
     vm.a02UpdateIRQ();
@@ -1204,10 +1244,10 @@ namespace Ep128 {
                                      uint8_t value)
   {
     Ep128VM& vm = *reinterpret_cast<Ep128VM *>(userData);
-    if (vm.isPlayingDemo || vm.isRecordingDemo)
+    if (vm.isPlayingDemo && !vm.a02DemoStatePresent)
       return;
     vm.a02Device.write(addr, value);
-    ++vm.rewindHostIOEpoch;  // 8 MiB 2DFX state is not rewind-serializable.
+    // Internal device RAM and parser state are part of rewind checkpoints.
     vm.a02UpdateIRQ();
   }
 #endif
@@ -1404,8 +1444,8 @@ namespace Ep128 {
         ++tapeRelayEngagementCount;
     }
     else {
-      // Raw motor OFF is immediate, exactly as in accepted 0.34.
-      // Debounce applies ONLY to a potential new audible click.
+
+
       cancelPendingTapeRelayRelease();
       if (tapeRelayReleaseDelayMs == 0U) {
         tapeRelaySoundArmed = true;
@@ -1434,8 +1474,8 @@ namespace Ep128 {
       dave.setTapeInput(0, 0);
     }
     else if (haveTape() && getTapeButtonState() == 1) {
-      // Preserve the accepted 0.34 timing: EVERY real REM motor
-      // restart, including a 2 ms header gap, re-arms tape spin-up.
+
+
       tapeSpinUpSamplesRemaining =
           uint32_t((uint64_t(getTapeSampleRate()) *
                     uint64_t(tapeMotorSpinUpDelayMs) + 999U) / 1000U);
@@ -1521,7 +1561,11 @@ namespace Ep128 {
   void Ep128VM::videoCaptureCallback(void *userData)
   {
     Ep128VM&  vm = *(reinterpret_cast<Ep128VM *>(userData));
-    vm.videoCapture->runOneCycle(vm.soundOutputSignal + vm.externalDACOutput);
+    // The recorded audio must obey the same NICK speaker mute as live audio.
+    vm.videoCapture->runOneCycle(
+        (vm.nick.readPortDebug(0) & 0x80U)
+        ? vm.externalDACOutput
+        : (vm.soundOutputSignal + vm.externalDACOutput));
   }
 
 #ifdef ENABLE_RESID
@@ -1795,6 +1839,7 @@ namespace Ep128 {
       soundOutputSignal(0U),
       externalDACOutput(0U),
       demoFile((Ep128Emu::File *) 0),
+      demoRecordPendingFile((Ep128Emu::File *) 0),
       demoBuffer(),
       isRecordingDemo(false),
       isPlayingDemo(false),
@@ -1833,7 +1878,7 @@ namespace Ep128 {
       mouseButtonState(0x00),
       mouseWheelDelta(0x00)
 #ifdef ENABLE_A02_2DFX
-      , a02Device(TWODFX_EMU_ENTERPRISE)
+      , a02Device(TWODFX_EMU_ENTERPRISE), a02DemoStatePresent(false)
 #endif
 #ifdef ENABLE_RESID
       , sid((SID *) 0),
@@ -1961,6 +2006,22 @@ namespace Ep128 {
 
   void Ep128VM::run(size_t microseconds)
   {
+    // Start only between VM slices, outside the Z80 FILE: trap.
+    if (!rewindRestoreMode && !rewindRenderMode &&
+        demoRecordPendingFile && !z80.hasOpenFiles()) {
+      Ep128Emu::File *f = demoRecordPendingFile;
+      demoRecordPendingFile = (Ep128Emu::File *) 0;
+      try {
+        startDemoRecording(*f);
+      }
+      catch (...) {
+        demoFile = (Ep128Emu::File *) 0;
+        stopDemoRecording(false);
+        demoBuffer.clear();
+        f->resetForReuse();
+        throw;
+      }
+    }
     Ep128Emu::VirtualMachine::run(microseconds);
     if (snapshotLoadFlag) {
       snapshotLoadFlag = false;
@@ -2013,7 +2074,12 @@ namespace Ep128 {
         do {
           daveCyclesRemaining -= (int64_t(1) << 32);
           soundOutputSignal = dave.runOneCycle();
-          sendAudioOutput(soundOutputSignal + externalDACOutput);
+          // NICK control port 80h bit 7 disables the built-in speaker.
+          // The external DAC is still audible. Read NICK's own saved
+          // register instead of duplicating state outside its snapshot.
+          sendAudioOutput((nick.readPortDebug(0) & 0x80U)
+                          ? externalDACOutput
+                          : (soundOutputSignal + externalDACOutput));
         } while (EP128EMU_UNLIKELY(daveCyclesRemaining >= 0L));
       }
       cpuCyclesRemaining += cpuCyclesPerNickCycle;
@@ -2038,6 +2104,7 @@ namespace Ep128 {
     ioPorts.reset();
 #ifdef ENABLE_A02_2DFX
     a02Device.reset();
+    a02DemoStatePresent = false;
 #endif
     for (uint16_t i = 0x00A0; i <= 0x00BF; i++)
       ioPorts.writeDebug(i, 0x00);
@@ -2264,6 +2331,8 @@ namespace Ep128 {
     vmStatus_.floppyDriveLEDState = n | ideInterface->getLEDState();
     vmStatus_.tapeRemoteState = remoteControlState & 0x03U;
     vmStatus_.tapeMechanicalEngagementCount = tapeRelayEngagementCount;
+    vmStatus_.videoCaptureDurationSeconds =
+        (videoCapture ? videoCapture->getRecordedDurationSeconds() : 0.0);
     vmStatus_.isPlayingDemo = isPlayingDemo;
     if (demoFile != (Ep128Emu::File *) 0 && !isRecordingDemo)
       stopDemoRecording(true);
@@ -2535,8 +2604,8 @@ namespace Ep128 {
   {
     ++rewindHostIOEpoch;
     Ep128Emu::VirtualMachine::tapeRecord();
-    // The trial models the playback lead-in. Do not discard live samples
-    // from tape recording (or a record operation started during spin-up).
+    // Do not discard live samples when recording starts during motor spin-up.
+
     tapeSpinUpSamplesRemaining = 0U;
     if (haveTape() && getIsTapeMotorOn() && getTapeButtonState() != 0)
       stopDemo();

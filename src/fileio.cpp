@@ -740,6 +740,40 @@ namespace Ep128Emu {
     return machineType;
   }
 
+  bool File::getChunkData(ChunkType chunkType, Buffer& output) const
+  {
+    if (buf.getDataSize() < 12)
+      throw Exception("file is too short (no data)");
+    Buffer in(buf.getData(), buf.getDataSize());
+    in.setPosition(0);
+    bool found = false;
+    while (in.getPosition() < in.getDataSize() - 12) {
+      const size_t start = in.getPosition();
+      const ChunkType type = ChunkType(in.readUInt32());
+      const size_t len = size_t(in.readUInt32());
+      if (type == EP128EMU_CHUNKTYPE_END_OF_FILE ||
+          len > in.getDataSize() - start - 12)
+        throw Exception("invalid chunk length or premature end of file");
+      in.setPosition(start + len + 8);
+      if (in.readUInt32() != hash_32(in.getData() + start, len + 8))
+        throw Exception("CRC error in file data");
+      if (type == chunkType) {
+        if (found)
+          throw Exception("duplicate device state chunk");
+        output.resetForReuse();
+        output.writeData(in.getData() + start + 8, len);
+        output.setPosition(0);
+        found = true;
+      }
+    }
+    if (in.getPosition() != in.getDataSize() - 12 ||
+        ChunkType(in.readUInt32()) != EP128EMU_CHUNKTYPE_END_OF_FILE ||
+        in.readUInt32() != 0 ||
+        in.readUInt32() != hash_32(in.getData() + in.getDataSize() - 12, 8))
+      throw Exception("invalid end of file chunk");
+    return found;
+  }
+
   bool File::hasChunkType(ChunkType chunkType) const
   {
     if (buf.getDataSize() < 12)

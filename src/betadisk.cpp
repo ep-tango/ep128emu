@@ -1,4 +1,4 @@
-// EF08D read-only WD17xx-based Beta Disk bus research, not full WD1793 yet.
+
 #include "betadisk.hpp"
 #include <sys/stat.h>
 #ifndef WIN32
@@ -10,7 +10,8 @@
 #endif
 namespace ZX128 {
   BetaDiskBus::BetaDiskBus(const std::vector<uint8_t>& romImage)
-    : rom(romImage), drives(), fdc(), active(false), systemControl(0x04),
+    : rom(romImage), drives(), fdc(), active(false), magicPending(false),
+      magicAwaitVector(false), systemControl(0x04),
       indexPhase(0), indexPeriod(177344), indexPulseWidth(3547),
       typeIStatusSelected(true), writableCopyActive(),
       ledActivityTicks(), writeTrackNoDataCycles(0)
@@ -26,6 +27,8 @@ namespace ZX128 {
     if (!syncWritableCopy())
       throw Ep128Emu::Exception("Beta Disk: writable TRD copy sync failed during reset");
     active = false;
+    magicPending = false;
+    magicAwaitVector = false;
     systemControl = 0x04;
     indexPhase = 0U;
     typeIStatusSelected = true;
@@ -63,8 +66,31 @@ namespace ZX128 {
     }
   }
 
+  bool BetaDiskBus::requestMagic()
+  {
+    if (hasMagicRequest()) return false;
+    magicPending = true;
+    return true;
+  }
+
+  bool BetaDiskBus::consumeMagicMemoryAccess(uint16_t addr)
+  {
+    if (!magicPending || addr < 0x4000U) return false;
+    magicPending = false;
+    magicAwaitVector = true;
+    active = true;
+    return true;
+  }
+
   void BetaDiskBus::preOpcodeFetch(uint16_t pc, bool basicROMVisible)
   {
+    // At instruction granularity a prefix fetch may follow the RAM MREQ
+    // that asserted NMI. Preserve the Magic overlay until the NMI vector
+    // is fetched; resume normal paging immediately afterwards.
+    if (magicAwaitVector) {
+      if (pc == 0x0066U) magicAwaitVector = false;
+      return;
+    }
     if (pc >= 0x4000U) active = false;
     else if ((pc & 0xFF00U) == 0x3D00U && basicROMVisible) active = true;
   }
@@ -117,11 +143,11 @@ namespace ZX128 {
       // The original/read-only path retains the historical force-interrupt.
       if (!writableCopyActive[getSelectedDriveNumber()] &&
           ((value & 0xE0U) == 0xA0U || (value & 0xF0U) == 0xF0U)) {
-        // The staged disk is immutable: do not execute a write/format.
-        // However the original TR-DOS does issue WRITE TRACK while
-        // recovering from an absent disk. A silent drop leaves it polling
-        // for an INTRQ that never arrives (EF08T, after Abort -> Enter).
-        // Complete the rejected operation in the Beta-only WD1793 facade.
+        // Reject writes on immutable media but complete the pending operation.
+        // Otherwise TR-DOS can wait indefinitely for INTRQ.
+
+
+
         fdc.writeCommandRegister(0xD8U);
         typeIStatusSelected = true;
         break;
@@ -194,11 +220,11 @@ namespace ZX128 {
     writeTrackNoDataCycles = 0U;
     if (!drive.haveDisk())
       return;
-    // Removing a real medium drops drive readiness and must terminate
-    // controller waits. Without an INTRQ, original TR-DOS remains in its
-    // port FF poll loop forever after an in-session Eject (EF08S).
-    // The WD1793 Force Interrupt with I3=1 completes the pending request;
-    // the next DOS command can report its own media error (Retry/Abort).
+    // Removing media drops readiness and completes pending controller waits.
+    // Force Interrupt allows the next DOS command to report its media error.
+
+
+
     drive.setDiskImageFile("");
     writableCopyActive[slot] = false;
     if (slot == getSelectedDriveNumber()) {

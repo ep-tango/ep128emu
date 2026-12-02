@@ -8,9 +8,10 @@ void ep128emuShowMacOSAboutPanel()
   @autoreleasepool {
     NSString *version = [NSString stringWithUTF8String:EP128EMU_CUSTOM_VERSION];
     NSString *variant = [NSString stringWithUTF8String:EP128EMU_BUILD_PLATFORM];
+    NSString *author = [NSString stringWithUTF8String:EP128EMU_CUSTOM_AUTHOR];
     NSString *creditsText = [NSString stringWithFormat:
-        @"Original emulator by Istvan Varga\nCustom macOS enhancements by Attila G.\n\n%@ - ep128emu %@ (2026)\nGUI with FLTK %d.%d.%d",
-        variant, version, FL_MAJOR_VERSION, FL_MINOR_VERSION, FL_PATCH_VERSION];
+        @"Original emulator by Istvan Varga\nCustom macOS enhancements by %@\n\n%@ - ep128emu %@ (2026)\nGUI with FLTK %d.%d.%d",
+        author, variant, version, FL_MAJOR_VERSION, FL_MINOR_VERSION, FL_PATCH_VERSION];
     NSMutableParagraphStyle *paragraphStyle =
         [[[NSMutableParagraphStyle alloc] init] autorelease];
     [paragraphStyle setAlignment:NSTextAlignmentCenter];

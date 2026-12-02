@@ -1,4 +1,4 @@
-// C09: compare actual host file identity to prohibit simultaneous disk aliases.
+
 #ifndef EP128EMU_C09_DISK_FILE_IDENTITY_HPP
 #define EP128EMU_C09_DISK_FILE_IDENTITY_HPP
 #include <string>

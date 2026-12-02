@@ -32,6 +32,17 @@
 #  include <porttime.h>
 #endif
 #include <vector>
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+#  include <chrono>
+namespace {
+  static uint32_t winPerfElapsedUs(
+      const std::chrono::steady_clock::time_point& start) {
+    const long long us = std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - start).count();
+    return us <= 0 ? 0U : (us > 4294967295LL ? 0xFFFFFFFFU : uint32_t(us));
+  }
+}
+#endif
 
 #ifdef ENABLE_SOUND_DEBUG
 
@@ -522,6 +533,9 @@ namespace Ep128Emu {
       latencyFramesHW(4096L),
       nextTime(0.0),
       closeDeviceLock(true)
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+      , usingWinAudioFIFO(false), winTargetFrames(0), winPeriodFrames(0)
+#endif
 #ifdef __APPLE__
       , usingMacAudioRing(false),
       macAudioRingCapacityFrames(0),
@@ -541,6 +555,11 @@ namespace Ep128Emu {
   {
     paLockTimeout = 0U;
     if (paStream) {
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+      if (usingWinAudioFIFO)
+        (void) Pa_AbortStream(paStream);
+      else
+#endif
       (void) isPortAudioError("calling Pa_StopStream()",
                               Pa_StopStream(paStream));
       closeDeviceLock.wait();
@@ -569,6 +588,27 @@ namespace Ep128Emu {
     // Windows tape audio cannot play out for seconds after F10 Pause.
     if (emulationPaused == paused)
       return;
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+    if (paStream && usingWinAudioFIFO) {
+      // Reset only after PortAudio has stopped its sole consumer.
+      const PaError stopped = Pa_IsStreamStopped(paStream);
+      if (stopped != 1 && Pa_AbortStream(paStream) != paNoError) {
+        // Fail closed; do not reuse callback-owned storage.
+        closeDevice();
+        emulationPaused = paused;
+        return;
+      }
+      emulationPaused = paused;
+      if (!paused) {
+        winAudioFIFO.prefillSilence(winTargetFrames);
+        timer_.reset();
+        nextTime = 0.0;
+        if (Pa_StartStream(paStream) != paNoError)
+          closeDevice();
+      }
+      return;
+    }
+#endif
     emulationPaused = paused;
     if (!paStream)
       return;
@@ -601,7 +641,33 @@ namespace Ep128Emu {
 
   void AudioOutput_PortAudio::sendAudioData(const int16_t *buf, size_t nFrames)
   {
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+    const auto sendStarted = std::chrono::steady_clock::now();
+#endif
     if (paStream) {
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+      if (usingWinAudioFIFO) {
+
+
+        const uint32_t queued = winAudioFIFO.queuedByProducer();
+        const double period = double(nFrames) / double(sampleRate);
+        const double correction = queued > winTargetFrames + winPeriodFrames
+            ? 1.005 : (queued + winPeriodFrames < winTargetFrames ? 0.995 : 1.0);
+        const double now = timer_.getRealTime();
+        nextTime += period * correction;
+        const double lag = nextTime - now;
+        if (lag < -0.020 || lag > 0.020)
+          nextTime = now;
+        else if (lag >= 0.002 ||
+                 (lag > 0.0 && queued >= winTargetFrames + winPeriodFrames))
+          Timer::wait(lag < 0.005 ? lag : 0.005);
+        if (!emulationPaused) {
+          const uint32_t written = winAudioFIFO.write(buf, uint32_t(nFrames));
+          winPerfMetrics.onDroppedFrames(uint32_t(nFrames) - written);
+        }
+      }
+      else
+#endif
 #ifndef USING_OLD_PORTAUDIO_API
       if (usingBlockingInterface) {
         // reduce timing jitter
@@ -648,8 +714,14 @@ namespace Ep128Emu {
           buf_.audioData[buf_.writePos++] = buf[(i << 1) + 1];
           if (buf_.writePos >= buf_.audioData.size()) {
             buf_.writePos = 0;
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+            const auto writeStarted = std::chrono::steady_clock::now();
+#endif
             Pa_WriteStream(paStream,
                            &(buf_.audioData[0]), buf_.audioData.size() >> 1);
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+            winPerfMetrics.onBlockingWrite(winPerfElapsedUs(writeStarted));
+#endif
           }
         }
       }
@@ -684,7 +756,15 @@ namespace Ep128Emu {
           if (buf_.writePos >= buf_.audioData.size()) {
             buf_.writePos = 0;
             buf_.paLock.notify();
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+            const auto waitStarted = std::chrono::steady_clock::now();
+            const bool waitAccepted = buf_.epLock.wait(1000);
+            winPerfMetrics.onProducerWait(winPerfElapsedUs(waitStarted),
+                                          !waitAccepted);
+            if (waitAccepted) {
+#else
             if (buf_.epLock.wait(1000)) {
+#endif
               if (++writeBufIndex >= buffers.size())
                 writeBufIndex = 0;
             }
@@ -704,12 +784,29 @@ namespace Ep128Emu {
       }
       nextTime += (double(long(nFrames)) / sampleRate);
     }
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+    // Include host audio device stalls but EXCLUDE WAV/MP3 file encoder.
+    // Host metrics cannot change the audio producer's original behavior.
+    winPerfMetrics.onSend(uint32_t(nFrames),winPerfElapsedUs(sendStarted));
+#endif
     // call base class to write sound file
     AudioOutput::sendAudioData(buf, nFrames);
   }
 
   void AudioOutput_PortAudio::closeDevice()
   {
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+    if (paStream && usingWinAudioFIFO) {
+      // CloseStream discards active playback and joins the callback. Do not
+      // clear FIFO ownership if close fails; openDevice also rejects reuse.
+      (void) Pa_AbortStream(paStream);
+      if (Pa_CloseStream(paStream) != paNoError)
+        throw Exception("error closing callback audio device");
+      paStream = (PaStream *) 0;
+      usingWinAudioFIFO = false;
+      winTargetFrames = winPeriodFrames = 0;
+    }
+#endif
     paLockTimeout = 0U;
     if (paStream) {
       (void) isPortAudioError("calling Pa_StopStream()",
@@ -737,6 +834,28 @@ namespace Ep128Emu {
     // call base class to reset internal state
     AudioOutput::closeDevice();
   }
+
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+  std::string AudioOutput_PortAudio::getWinPerfSummary(unsigned kind) const
+  {
+#ifdef EP128EMU_WINPERF_TARGET_WIN7
+    const char *target = "win7-x86-legacy";
+#else
+    const char *target = "win64-modern-legacy-audio";
+#endif
+#if defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+    if (usingWinAudioFIFO)
+      target = "windows-kroy01-fifo";
+#endif
+    switch (kind) {
+    case 0: return winPerfMetrics.headline(target);
+    case 1: return winPerfMetrics.sendHistogram();
+    case 2: return winPerfMetrics.producerWaitHistogram();
+    case 3: return winPerfMetrics.blockingWriteHistogram();
+    default: return std::string();
+    }
+  }
+#endif
 
   std::vector< std::string > AudioOutput_PortAudio::getDeviceList()
   {
@@ -790,6 +909,18 @@ namespace Ep128Emu {
   {
     AudioOutput_PortAudio *p =
         reinterpret_cast<AudioOutput_PortAudio *>(userData);
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+    if (p->usingWinAudioFIFO) {
+      int16_t *dst = static_cast<int16_t *>(output);
+      const uint32_t n = p->winAudioFIFO.read(dst, uint32_t(frameCount));
+      if (n < frameCount)
+        std::memset(dst + size_t(n) * 2, 0,
+                    (size_t(frameCount) - n) * 2 * sizeof(int16_t));
+      p->winPerfMetrics.onCallback(uint32_t(frameCount),
+          uint32_t(frameCount) - n, (statusFlags & paOutputUnderflow) != 0);
+      return int(paContinue);
+    }
+#endif
     if (!p->closeDeviceLock.wait(0)) {
 #ifndef USING_OLD_PORTAUDIO_API
       return int(paAbort);
@@ -854,6 +985,15 @@ namespace Ep128Emu {
       for ( ; i < nFrames; i++)
         buf[i] = p->buffers[p->readBufIndex].audioData[i];
     }
+#if defined(WIN32) && defined(EP128EMU_WINPERF_PROFILE)
+#  ifndef USING_OLD_PORTAUDIO_API
+    const bool driverUnderflow = ((statusFlags & paOutputUnderflow) != 0);
+#  else
+    const bool driverUnderflow = false;
+#  endif
+    p->winPerfMetrics.onCallback(uint32_t(frameCount),
+        uint32_t(frameCount - (i >> 1)),driverUnderflow);
+#endif
     p->buffers[p->readBufIndex].epLock.notify();
     if (++(p->readBufIndex) >= p->buffers.size())
       p->readBufIndex = 0;
@@ -867,8 +1007,70 @@ namespace Ep128Emu {
 #endif
   }
 
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+  bool AudioOutput_PortAudio::tryOpenWinAudioFIFO(int device)
+  {
+    // Preserve all old host API choices if the driver cannot open/start
+    // a callback stream. PortAudio v18 never enters this path.
+    if (!winPacingEnabled())
+      return false;
+    uint32_t period = 64;
+    const uint32_t requested = uint32_t(totalLatency * sampleRate /
+                                        float(nPeriodsHW + nPeriodsSW - 2));
+    while (period < requested && period < 1024) period <<= 1;
+    PaStreamParameters params;
+    std::memset(&params, 0, sizeof(params));
+    params.device = PaDeviceIndex(device);
+    params.channelCount = 2;
+    params.sampleFormat = paInt16;
+    params.suggestedLatency = double(totalLatency) * 0.5;
+    PaStream *stream = (PaStream *) 0;
+    if (Pa_OpenStream(&stream, 0, &params, sampleRate, period, paNoFlag,
+                      &portAudioCallback, this) != paNoError)
+      return false;
+    paStream = stream;
+    usingWinAudioFIFO = true;
+    try {
+      const PaStreamInfo *info = Pa_GetStreamInfo(paStream);
+      const double hw = info ? info->outputLatency : params.suggestedLatency;
+      const double sw = double(totalLatency) - hw;
+      uint32_t target = sw > 0.0 && sw <= double(totalLatency)
+                        ? uint32_t(sw * sampleRate) : 0U;
+      if (target < period * 2) target = period * 2;
+      uint32_t capacity = 2;
+      while (capacity < target + period * 4) capacity <<= 1;
+      winAudioFIFO.reset(capacity);
+      winAudioFIFO.prefillSilence(target);
+      winPeriodFrames = period;
+      winTargetFrames = target;
+      timer_.reset();
+      nextTime = 0.0;
+      if (emulationPaused || Pa_StartStream(paStream) == paNoError)
+        return true;
+    }
+    catch (...) {
+      if (Pa_CloseStream(paStream) != paNoError)
+        throw Exception("error closing failed callback audio device");
+      paStream = (PaStream *) 0;
+      usingWinAudioFIFO = false;
+      winTargetFrames = winPeriodFrames = 0;
+      throw;
+    }
+    if (Pa_CloseStream(paStream) != paNoError)
+      throw Exception("error closing failed callback audio device");
+    paStream = (PaStream *) 0;
+    usingWinAudioFIFO = false;
+    winTargetFrames = winPeriodFrames = 0;
+    return false;
+  }
+#endif
+
   void AudioOutput_PortAudio::openDevice()
   {
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+    if (paStream)
+      throw Exception("previous audio stream has not closed");
+#endif
 #ifdef __APPLE__
     usingMacAudioRing = false;
     macAudioRing.clear();
@@ -909,6 +1111,10 @@ namespace Ep128Emu {
     }
     if (devIndex >= devCnt)
       throw Exception("device number is out of range");
+#if defined(WIN32) && defined(EP128EMU_WINPACING) && !defined(USING_OLD_PORTAUDIO_API)
+    if (tryOpenWinAudioFIFO(devNum))
+      return;
+#endif
     usingBlockingInterface = false;
     bool    usingCoreAudioInterface = false;
     int     nPeriodsHW_ = nPeriodsHW;

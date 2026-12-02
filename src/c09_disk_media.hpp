@@ -1,5 +1,5 @@
-// C09: conservative host-side classification of raw ZX disk images.
-// No filesystem inference, writable mount, or cross-machine ROM support.
+
+
 #ifndef EP128EMU_C09_DISK_MEDIA_HPP
 #define EP128EMU_C09_DISK_MEDIA_HPP
 #include <string>

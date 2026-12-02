@@ -1,8 +1,8 @@
-; Current ep128emu 2.2.2 canonical installer payload, source-maintained.
+; Current ep128emu 2.2.3 canonical installer payload, source-maintained.
 ; Requires explicit stage and output definitions (see ep128emu.nsi).
 Unicode True
 Target x86-unicode
-Name "EP128emu 2.2.2 x86"
+Name "EP128emu 2.2.3 x86"
 OutFile "${EP128EMU_OUTFILE}"
 InstallDir "$PROGRAMFILES\ep128emu-custom-x86"
 RequestExecutionLevel admin
@@ -209,6 +209,12 @@ Section "EP128emu, ROMs and tools" SecMain
   SetOverwrite on
   SetOutPath "$INSTDIR"
   File /oname=tapeedit.exe "${EP128EMU_STAGE}\tapeedit.exe"
+  File /oname=epcompress.exe "${EP128EMU_STAGE}\epcompress.exe"
+  File /oname=epimgconv.exe "${EP128EMU_STAGE}\epimgconv.exe"
+  File /oname=epimgconv_gui.exe "${EP128EMU_STAGE}\epimgconv_gui.exe"
+  File /oname=iview2png.exe "${EP128EMU_STAGE}\iview2png.exe"
+  File /oname=tapeconv.exe "${EP128EMU_STAGE}\tapeconv.exe"
+  File /oname=epdoc2txt.exe "${EP128EMU_STAGE}\epdoc2txt.exe"
   File /oname=zlib1.dll "${EP128EMU_STAGE}\zlib1.dll"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -220,7 +226,7 @@ Section "EP128emu, ROMs and tools" SecMain
   CreateShortcut "$SMPROGRAMS\EP128emu x86\Tape editor.lnk" "$INSTDIR\tapeedit.exe"
   CreateShortcut "$SMPROGRAMS\EP128emu x86\Configuration utility.lnk" "$INSTDIR\makecfg.exe"
   CreateShortcut "$SMPROGRAMS\EP128emu x86\Uninstall.lnk" "$INSTDIR\uninstall.exe"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ep128emu-custom-x86" "DisplayName" "EP128emu 2.2.2 x86"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ep128emu-custom-x86" "DisplayName" "EP128emu 2.2.3 x86"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ep128emu-custom-x86" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\ep128emu-custom-x86" "InstallLocation" "$INSTDIR"
 SectionEnd
@@ -291,6 +297,12 @@ Section "Uninstall"
   Delete "$INSTDIR\makecfg.exe"
   Delete "$INSTDIR\resource\EP_rele.wav"
   Delete "$INSTDIR\tapeedit.exe"
+  Delete "$INSTDIR\epcompress.exe"
+  Delete "$INSTDIR\epimgconv.exe"
+  Delete "$INSTDIR\epimgconv_gui.exe"
+  Delete "$INSTDIR\iview2png.exe"
+  Delete "$INSTDIR\tapeconv.exe"
+  Delete "$INSTDIR\epdoc2txt.exe"
   Delete "$INSTDIR\zlib1.dll"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR\licenses"

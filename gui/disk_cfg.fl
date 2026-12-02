@@ -80,10 +80,9 @@ class Ep128EmuGUI_DiskConfigWindow {open
               callback {{
   try {
     std::string tmp;
-    if (gui.browseFile(tmp, gui.diskImageDirectory,
+    if (gui.browseDiskImage(tmp, gui.legacyFloppyFolderGroup(), 0U,
                        "Disk image files\\t*",
-                       Fl_Native_File_Chooser::BROWSE_FILE,
-                       "Select disk image file")) {
+                                              "Select disk image file")) {
       gui.config["floppy.a.imageFile"] = tmp;
       gui.rememberDiskImage(tmp);
       floppyAImageFileValuator->value(tmp.c_str());
@@ -197,10 +196,9 @@ class Ep128EmuGUI_DiskConfigWindow {open
               callback {{
   try {
     std::string tmp;
-    if (gui.browseFile(tmp, gui.diskImageDirectory,
+    if (gui.browseDiskImage(tmp, gui.legacyFloppyFolderGroup(), 1U,
                        "Disk image files\\t*",
-                       Fl_Native_File_Chooser::BROWSE_FILE,
-                       "Select disk image file")) {
+                                              "Select disk image file")) {
       gui.config["floppy.b.imageFile"] = tmp;
       floppyBImageFileValuator->value(tmp.c_str());
       updateMediaInfo();
@@ -296,10 +294,9 @@ class Ep128EmuGUI_DiskConfigWindow {open
               callback {{
   try {
     std::string tmp;
-    if (gui.browseFile(tmp, gui.diskImageDirectory,
+    if (gui.browseDiskImage(tmp, gui.legacyFloppyFolderGroup(), 2U,
                        "Disk image files\\t*",
-                       Fl_Native_File_Chooser::BROWSE_FILE,
-                       "Select disk image file")) {
+                                              "Select disk image file")) {
       gui.config["floppy.c.imageFile"] = tmp;
       floppyCImageFileValuator->value(tmp.c_str());
       updateMediaInfo();
@@ -395,10 +392,9 @@ class Ep128EmuGUI_DiskConfigWindow {open
               callback {{
   try {
     std::string tmp;
-    if (gui.browseFile(tmp, gui.diskImageDirectory,
+    if (gui.browseDiskImage(tmp, gui.legacyFloppyFolderGroup(), 3U,
                        "Disk image files\\t*",
-                       Fl_Native_File_Chooser::BROWSE_FILE,
-                       "Select disk image file")) {
+                                              "Select disk image file")) {
       gui.config["floppy.d.imageFile"] = tmp;
       floppyDImageFileValuator->value(tmp.c_str());
       updateMediaInfo();

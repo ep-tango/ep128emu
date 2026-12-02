@@ -28,10 +28,42 @@ enableMIDI = int(ARGUMENTS.get('midi', 0))
 # use cURL library in makecfg to download the ROM package
 enableCURL = int(ARGUMENTS.get('curl', int(not mingwCrossCompile)))
 userFlags = ARGUMENTS.get('cflags', '')
+
+
+officialRelease = int(ARGUMENTS.get('officialrelease', 0))
+if officialRelease not in (0, 1):
+    Exit('OFFICIAL_RELEASE_INVALID_MODE')
+if officialRelease:
+    if ARGUMENTS.get('trialid', '').strip():
+        Exit('OFFICIAL_RELEASE_FORBIDS_TRIAL_ID')
+    if not buildRelease or not enableA02HW or not buildUtilities or disableLua or disableSDL or not enableGLShaders or not enableSDExt or not enableReSID:
+        Exit('OFFICIAL_RELEASE_REQUIRES_COMPLETE_FEATURE_PROFILE')
+
+winPerfMode = ARGUMENTS.get('winperf', 'off').strip().lower()
+if winPerfMode not in ('off', 'win7', 'modern'):
+    Exit('WINPERF_INVALID_MODE: use off, win7 or modern')
+if winPerfMode != 'off':
+    if not mingwCrossCompile:
+        Exit('WINPERF_WINDOWS_ONLY')
+    if winPerfMode == 'win7' and (win64CrossCompile or not int(ARGUMENTS.get('win32',0))):
+        Exit('WINPERF_WIN7_REQUIRES_WIN32_X86')
+    if winPerfMode == 'modern' and not win64CrossCompile:
+        Exit('WINPERF_MODERN_REQUIRES_WIN64')
+    if not officialRelease and not ARGUMENTS.get('trialid','').strip():
+        Exit('WINPERF_REQUIRES_PRIVATE_TRIAL_ID_OR_OFFICIAL_RELEASE')
+# Separate implementation switch; the legacy diagnostic profiles remain valid.
+winPacingMode = int(ARGUMENTS.get('winpacing', 0))
+if winPacingMode not in (0, 1):
+    Exit('WINPACING_INVALID_MODE')
+if winPacingMode and (not mingwCrossCompile or winPerfMode == 'off'):
+    Exit('WINPACING_REQUIRES_WINDOWS_PROFILE')
+if officialRelease and mingwCrossCompile:
+    if winPerfMode != ('modern' if win64CrossCompile else 'win7') or not winPacingMode:
+        Exit('OFFICIAL_RELEASE_REQUIRES_TESTED_WINDOWS_PACING_PROFILE')
 # Targeted adaptation of czo/ep128emu 096c820 (arch) and e3bcf10 (minmacos).
 userArch = ARGUMENTS.get('arch', '').strip()
 userMinMacosVersion = ARGUMENTS.get('minmacos', '').strip()
-# Only the separate 2.2 trial worktree may request the pinned Universal deps.
+
 universalDepsMode = hostMacBuild and int(ARGUMENTS.get('universaldeps', 0))
 macUniversalDepsRoot = (os.path.realpath(os.path.abspath('build/universal-deps'))
                         if universalDepsMode else None)
@@ -64,11 +96,9 @@ else:
 #             linux_flags, mingw_flags, c_header, cxx_header, optional ]
 
 fltkLibsLinux = '-lfltk -lfltk_images -lfltk_jpeg -lfltk_png'
-fltkLibsMinGW = fltkLibsLinux.replace(' -lfltk_jpeg', '').replace(' -lfltk_png', '') + ' -lz -lcomdlg32 -lcomctl32 -lole32'
+fltkLibsMinGW = fltkLibsLinux + ' -lfltk_z -lz -lcomdlg32 -lcomctl32 -lole32'
 fltkLibsMinGW = fltkLibsMinGW + ' -luuid -lws2_32 -lwinmm -lgdi32 -ladvapi32 -lshell32'
-if mingwCrossCompile and not win64CrossCompile:
-    # Win7/MinGW32 FLTK 1.4.5 pulls these native 32-bit import libraries.
-    # Preserve the accepted UCRT64 Windows x64 and macOS linker paths.
+if mingwCrossCompile:
     fltkLibsMinGW += ' -lgdiplus -lwinspool'
 fltkLibsLinux = fltkLibsLinux + ' -lfltk_z -lXcursor -lXinerama -lXrender'
 fltkLibsLinux = fltkLibsLinux + ' -lXext -lXft -lXfixes -lX11 -lfontconfig -ldl'
@@ -81,7 +111,7 @@ packageConfigs = {
         'fltk-config --use-gl --use-images --cflags --cxxflags --ldflags', [''],
         '-lfltk_gl ' + fltkLibsLinux + ' -lGL',
         '-lfltk_gl ' + fltkLibsMinGW + ' -lopengl32'
-        + (' -lglu32' if mingwCrossCompile and not win64CrossCompile else ''),
+        + (' -lglu32' if mingwCrossCompile else ''),
         '', 'FL/Fl_Gl_Window.H', 1 ],
     'sndfile' : [
         'pkg-config --silence-errors --cflags --libs',
@@ -119,9 +149,9 @@ if universalDepsMode:
     # metadata in the pinned sdl12_compat.pc. Request exact package.
     packageConfigs['SDL'][1] = ['sdl12_compat']
 
-# Mac-only toolchain contract. Never silently fall back to /usr/local FLTK 1.3
-# or Homebrew when building in a new Git worktree or resuming SCons directly.
-# All failures must occur before SCons compiles or links any source files.
+
+
+
 macPinnedFLTKPrefix = None
 macPinnedFLTKConfig = None
 macPinnedFLTKFluid = None
@@ -137,9 +167,9 @@ if hostMacBuild:
              'to a local pinned FLTK 1.4.5 install')
     macNativeFLTKPrefix = os.path.realpath(os.path.expanduser(nativeFLTK))
     macPinnedFLTKPrefix = macNativeFLTKPrefix
-    # Explicit 2.2 trial opt-in only. Keep the accepted ARM64 prefix untouched.
-    # The alternate FLTK is built from the *same pinned 1.4.5 source tarball*.
-    # The native ARM64 fluid remains the build-time GUI compiler.
+
+
+
     if int(ARGUMENTS.get('universaldeps', 0)):
         if sorted(userArch.split()) != ['arm64', 'x86_64']:
             Exit('UNIVERSAL_DEPS_REQUIRES_BOTH_ARCHES')
@@ -366,14 +396,24 @@ if linux32CrossCompile:
     compilerFlags = ' -m32 ' + compilerFlags
 ep128emuLibEnvironment.Append(CCFLAGS = Split(compilerFlags))
 ep128emuLibEnvironment.Append(CPPPATH = ['.', './src'])
+if winPerfMode != 'off':
+    ep128emuLibEnvironment.Append(CPPDEFINES = [
+        'EP128EMU_WINPERF_PROFILE',
+        ('EP128EMU_WINPERF_TARGET_WIN7' if winPerfMode == 'win7'
+         else 'EP128EMU_WINPERF_TARGET_MODERN')])
+
+
+    ep128emuLibEnvironment.Append(CXXFLAGS = ['-std=gnu++11'])
+if winPacingMode:
+    ep128emuLibEnvironment.Append(CPPDEFINES = ['EP128EMU_WINPACING'])
 if userFlags:
     ep128emuLibEnvironment.MergeFlags(userFlags)
 if not mingwCrossCompile:
     ep128emuLibEnvironment.Append(CPPPATH = ['/usr/local/include'])
 if hostMacBuild:
     ep128emuLibEnvironment.Append(CPPPATH = ['/usr/X11R6/include'])
-    # Allow a pinned local FLTK prefix for reproducible trial/release builds.
-    # Keep Homebrew includes available for the other macOS dependencies.
+
+
     fltkPrefix = macPinnedFLTKPrefix
     ep128emuLibEnvironment.Prepend(CPPPATH = [fltkPrefix + '/include',
                                               '/opt/homebrew/include'])
@@ -381,8 +421,8 @@ if hostMacBuild:
     ep128emuLibEnvironment.Append(
         LINKFLAGS = ['-Wl,-rpath,' + fltkPrefix + '/lib'])
     if universalDepsMode:
-        # Complete codec/SDL dylib closure for the *trial* build only.
-        # Final .app packaging must replace absolute paths with bundle paths.
+
+
         libPrefixes = ('sdl12compat', 'sdl2compat', 'sdl3', 'lua',
                        'portaudio', 'libsndfile', 'lame', 'flac',
                        'libogg', 'libvorbis', 'opus', 'mpg123')
@@ -462,6 +502,16 @@ if enableA02HW:
     ep128emuLibEnvironment.Append(CPPPATH = ['./third_party/2dfxemu/src/include'])
 
 ep128emuGUIEnvironment = copyEnvironment(ep128emuLibEnvironment)
+
+
+
+trialBuildID = ARGUMENTS.get('trialid', '').strip()
+if trialBuildID:
+    import re
+    if not re.fullmatch(r't[0-9]{3,}', trialBuildID) or int(trialBuildID[1:]) == 0:
+        Exit('INVALID_PRIVATE_TRIAL_ID: expected t001, t002, ...')
+    ep128emuGUIEnvironment.Append(
+        CPPDEFINES = [('EP128EMU_PRIVATE_TRIAL_ID', trialBuildID)])
 if mingwCrossCompile:
     ep128emuGUIEnvironment.Prepend(LINKFLAGS = ['-mwindows'])
 else:
@@ -696,10 +746,10 @@ ep128emuLib = ep128emuLibEnvironment.StaticLibrary('ep128emu',
                                                    ep128emuLibSources)
 
 
-# A02 isolated optional 2DFX portable C core. No guest VM/port/IRQ hooks.
-# Disabled by default on all five platforms; explicit 'a02core=1' builds
-# only the independently licensed core and enables the 'a02core' alias.
-# a02hw=1 is a separate research-only I/O/clock integration; never default.
+
+
+
+
 if enableA02HW or int(ARGUMENTS.get('a02core', 0)):
     a02CoreEnvironment = copyEnvironment(ep128emuLibEnvironment)
     a02CoreEnvironment.Append(CPPPATH = [
@@ -907,17 +957,49 @@ if hostMacBuild:
 # -----------------------------------------------------------------------------
 
 if buildUtilities:
+
+
+    tapeconvEnvironment = copyEnvironment(ep128emuLibEnvironment)
+    configurePackage(tapeconvEnvironment, 'sndfile')
+    tapeconvEnvironment.Prepend(LIBS = [ep128emuLib])
+    tapeconvEnvironment.Append(CCFLAGS = ['-fno-fast-math'])
+    if hostMacBuild:
+        # Universal uses the pinned fat dependency search paths above.
+        # Native ARM64 uses the same Homebrew LAME prefix as the GUI.
+        if not universalDepsMode:
+            tapeconvEnvironment.Append(LIBPATH = ['/opt/homebrew/lib'])
+        tapeconvEnvironment.Append(LIBS = ['mp3lame'])
+    if not mingwCrossCompile:
+        tapeconvEnvironment.Append(LIBS = ['pthread'])
+    tapeconv = tapeconvEnvironment.Program('tapeconv',
+        ['util/tapeconv/tapeconv.cpp'])
+    Depends(tapeconv, ep128emuLib)
+    epdoc2txtEnvironment = copyEnvironment(ep128emuLibEnvironment)
+    epdoc2txt = epdoc2txtEnvironment.Program('epdoc2txt',
+        ['util/epdoc2txt/epdoc2txt.cpp'])
     compressLibEnvironment = copyEnvironment(ep128emuLibEnvironment)
     compressLibEnvironment.Append(CPPPATH = ['./util/epcompress/src'])
     compressLibEnvironment.Prepend(LIBS = [ep128emuLib])
     compressLib = compressLibEnvironment.StaticLibrary(
                       'epcompress', Split('''
                           util/epcompress/src/archive.cpp
-                          util/epcompress/src/compress3.cpp
                           util/epcompress/src/compress.cpp
-                          util/epcompress/src/decompress3.cpp
                           util/epcompress/src/sfxcode.cpp
                           util/epcompress/src/sfxdecomp.cpp
+                          util/epcompress/src/compress0.cpp
+                          util/epcompress/src/decompress0.cpp
+                          util/epcompress/src/compress1.cpp
+                          util/epcompress/src/decompress1.cpp
+                          util/epcompress/src/compress2.cpp
+                          util/epcompress/src/decompress2.cpp
+                          util/epcompress/src/compress3.cpp
+                          util/epcompress/src/decompress3.cpp
+                          util/epcompress/src/compress4.cpp
+                          util/epcompress/src/decompress4.cpp
+                          util/epcompress/src/compress5.cpp
+                          util/epcompress/src/decompress5.cpp
+                          util/epcompress/src/compress6.cpp
+                          util/epcompress/src/decompress6.cpp
                       '''))
     Depends(compressLib, ep128emuLib)
     epcompressEnvironment = copyEnvironment(compressLibEnvironment)
@@ -1006,6 +1088,13 @@ if hostMacBuild:
             programNamePrefix + 'makecfg',
             'mkdir -p ep128emu.app/Contents/MacOS ; cp -pf $SOURCES $TARGET')
 
+# Include all native utility executables in SCons-built Mac app bundles.
+if hostMacBuild and buildUtilities:
+    for utilityName in ('epcompress', 'epimgconv', 'iview2png',
+                        'tapeconv', 'epdoc2txt'):
+        Command('ep128emu.app/Contents/MacOS/' + utilityName, utilityName,
+                'mkdir -p ep128emu.app/Contents/MacOS ; cp -pf $SOURCES $TARGET')
+
 # -----------------------------------------------------------------------------
 
 if not mingwCrossCompile:
@@ -1017,7 +1106,7 @@ if not mingwCrossCompile:
                                    ['ln -s -f ep128emu "' + prgName + '"'])
     if buildUtilities:
         makecfgEnvironment.Install(instBinDir,
-                                   [epcompress, epimgconv, iview2png])
+                                   [epcompress, epimgconv, iview2png, tapeconv, epdoc2txt])
     makecfgEnvironment.Install(instPixmapDir,
                                ["resource/cpc464emu.png",
                                 "resource/ep128emu.png",

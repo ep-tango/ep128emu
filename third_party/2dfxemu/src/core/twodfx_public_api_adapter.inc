@@ -55,7 +55,7 @@ static void egg_api_upload(uint32_t dst,const void *source,uint32_t len,unsigned
   const uint8_t *p=(const uint8_t*)source;
   uint32_t i;
   if(!d||(!p && len))return;
-  for(i=0;i<len;i++)d->ram[(dst+i)&(TWODFX_EMU_RESOURCE_BYTES-1u)]=source_to_internal(p[i],(uint8_t)format);
+  for(i=0;i<len;i++)resource_write(d,dst+i,source_to_internal(p[i],(uint8_t)format));
 }
 
 twodfx_machine_t twodfx_get_machine(void){
@@ -103,7 +103,7 @@ void twodfx_upload_nick(uint32_t addr,const void *src,uint32_t n){egg_api_upload
 void twodfx_upload_tvc(uint32_t addr,const void *src,uint32_t n){egg_api_upload(addr,src,n,2);}
 void twodfx_rram_fill(uint32_t addr,uint8_t value,uint32_t n){
   twodfx_emu *d=egg_api_device;uint32_t i;if(!d)return;
-  for(i=0;i<n;i++)d->ram[(addr+i)&(TWODFX_EMU_RESOURCE_BYTES-1u)]=value;
+  for(i=0;i<n;i++)resource_write(d,addr+i,value);
 }
 twodfx_resource_job_status_t twodfx_resource_job_status(void){
   twodfx_emu *d=egg_api_device;

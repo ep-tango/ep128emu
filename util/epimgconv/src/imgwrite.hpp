@@ -69,6 +69,8 @@ namespace Ep128ImgConv {
           (bool (*)(void *, int)) 0,
       void *progressCallbackUserData = (void *) 0);
 
+  bool writeEPImageAsPNG(const char *fileName, const ImageData& imgData);
+
   bool writeConvertedImageFile(
       const char *fileName, const ImageData& imgData,
       int outputFormat = 0, bool noCompress = false,

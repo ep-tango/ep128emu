@@ -146,7 +146,7 @@ namespace TVC64 {
     while (n--) {
       toneGenCnt1 = toneGenCnt1 + 2U;
       while (EP128EMU_UNLIKELY(toneGenCnt1 >= 4096U)) {
-        toneGenCnt1 = toneGenFreq;
+        toneGenCnt1 = toneGenFreq + (toneGenCnt1 - 4096U);
         toneGenCnt2 = (toneGenCnt2 + 1) & 0x0F;
         if (EP128EMU_UNLIKELY(!(toneGenCnt2 & 7))) {
           if ((irqEnableMask & 0x10) != 0 && (n + b) > 0)
@@ -179,7 +179,7 @@ namespace TVC64 {
     if (b) {
       toneGenCnt1++;
       if (EP128EMU_UNLIKELY(toneGenCnt1 >= 4096U)) {
-        toneGenCnt1 = toneGenFreq;
+        toneGenCnt1 = toneGenFreq + (toneGenCnt1 - 4096U);
         toneGenCnt2 = (toneGenCnt2 + 1) & 0x0F;
       }
     }
@@ -636,7 +636,8 @@ namespace TVC64 {
   void TVC64VM::TVCVideo_::drawLine(const uint8_t *buf, size_t nBytes)
   {
 #ifdef ENABLE_A02_2DFX
-    buf = vm.a02Device.composeLine(buf, &nBytes, (const uint8_t *) 0);
+    buf = vm.a02Device.composeLine(buf, &nBytes, (const uint8_t *) 0,
+                                   getA02ExternalColourGate());
 #endif
     if (vm.getIsDisplayEnabled())
       vm.display.drawLine(buf, nBytes);
@@ -708,8 +709,8 @@ namespace TVC64 {
   {
     if (a02Device.enabled() == enabled)
       return;
-    // The TVC IRQ3 is exclusively owned by this A02 extension.
-    // Remove its latch without changing any other TVC IRQ source.
+
+
     a02Device.setEnabled(enabled);
     ++rewindHostIOEpoch;
     ioPorts.setReadCallback(0xF8, 0xF9,
@@ -1659,6 +1660,8 @@ namespace TVC64 {
     n = n | sdext.getLEDState();
 #endif
     vmStatus_.floppyDriveLEDState = n;
+    vmStatus_.videoCaptureDurationSeconds =
+        (videoCapture ? videoCapture->getRecordedDurationSeconds() : 0.0);
     vmStatus_.isPlayingDemo = isPlayingDemo;
     if (demoFile != (Ep128Emu::File *) 0 && !isRecordingDemo)
       stopDemoRecording(true);

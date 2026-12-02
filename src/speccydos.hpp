@@ -1,4 +1,4 @@
-// Portable Speccy-DOS memory-mapped peripheral model (EF07A).
+
 // Experimental and NOT wired into ZX128VM until genuine ROM/media validated.
 // Copyright 2026 contributors. GPL-2.0-or-later as part of ep128emu.
 #ifndef EP128EMU_SPECCYDOS_HPP
@@ -38,9 +38,9 @@ namespace ZX128 {
     uint32_t ulaClockHz;
     Ep128Emu::WD177x controller;
     Ep128Emu::FloppyDrive drives[4];
-    // C10: presentation-only FDC command pulse, not physical motor control.
-    // VM status is sampled every 2 ms (500 Hz); 81 ticks matches the
-    // existing Enterprise FloppyDrive LED spin-down envelope (162 ms).
+
+
+
     std::array<uint8_t,4> ledActivityTicks;
    public:
     SpeccyDOSBus();

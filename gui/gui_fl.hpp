@@ -98,6 +98,7 @@ private:
   bool oldTapeReadOnlyFlag;
   long oldTapePosition;
   uint32_t functionKeyState;
+  int functionKeyOwner[4];
   int tapeButtonState;
   int oldTapeButtonState;
   std::string demoRecordFileName;
@@ -107,6 +108,9 @@ private:
   bool debugWindowShowFlag;
   bool debugWindowOpenFlag;
   bool browseFileWindowShowFlag;
+  Ep128EmuNativePicker::Gate nativePickerGate;
+  int showNativeFileChooser();
+  void c09DiskPanelRefresh_();
   std::atomic<bool> guestFileIOPickerActive;
   int browseFileStatus;
   Fl_Native_File_Chooser *browseFileWindow;
@@ -126,6 +130,14 @@ private:
   std::string loadFileDirectory;
   std::string tapeImageDirectory;
   std::string diskImageDirectory;
+  Ep128EmuDiskFolderHistory diskImageFolderHistory;
+public:
+  unsigned int legacyFloppyFolderGroup() const;
+  bool browseDiskImage(std::string& fileName, unsigned int family, unsigned int drive, const char *pattern, const char *title);
+  void c09DiskPanelOpen_(bool restoreFocusAfterDisable);
+  void c09DiskPanelClose_(bool restoreFocus);
+  static void c09DiskPanelTick_(void *userData);
+private:
   std::string romImageDirectory;
   std::string speccyDOSMountedSDDPath;
   bool speccyDOSWriteProtect;
@@ -133,6 +145,11 @@ private:
   std::string betaDiskTemporaryDiskFile;
   std::string c09SpeccyImagePath[4];
   std::string c09BetaImagePath[4];
+  Ep128EmuZXRemount::State c09RememberedMedia;
+  std::string c09ActiveROMHash;
+  bool c09GracefulMediaStop;
+  void captureRememberedZXMedia();
+  std::string restoreRememberedZXMedia(unsigned family, const std::vector<uint8_t>& rom);
   bool c09SpeccyWriteProtect[4];
   bool c09BetaWriteProtect[4];
   int betaDOSInputStep;
@@ -381,6 +398,8 @@ private:
   static void menuCallback_Machine_DeleteCPs(Fl_Widget *o, void *v);
   static void menuCallback_Machine_TapeClose(Fl_Widget *o, void *v);
   static void menuCallback_Machine_Reset(Fl_Widget *o, void *v);
+  static void menuCallback_Machine_NMI(Fl_Widget *o, void *v);
+  static void menuCallback_Machine_DiskMagic(Fl_Widget *o, void *v);
   static void menuCallback_Machine_ColdReset(Fl_Widget *o, void *v);
   static void menuCallback_Machine_ResetFreqs(Fl_Widget *o, void *v);
   static void menuCallback_Machine_ResetAll(Fl_Widget *o, void *v);

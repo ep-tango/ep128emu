@@ -1,5 +1,5 @@
-// EF08Q: three user-local original TR-DOS 16K firmware resources.
-// Resolve relative to the running .app, never CWD or the last browsed ROM.
+// Resolve original TR-DOS firmware relative to the application bundle.
+
 #ifndef EP128EMU_GUI_BETADISK_BUNDLED_ROM_HPP
 #define EP128EMU_GUI_BETADISK_BUNDLED_ROM_HPP
 #if defined(__APPLE__) || defined(__linux__)

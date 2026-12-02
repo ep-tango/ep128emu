@@ -20,6 +20,7 @@
 // by the GNU General Public License, and can be used, modified, and
 // distributed without any restrictions.
 
+#define GL_GLEXT_PROTOTYPES 1
 #include "epimgconv.hpp"
 #include "img_disp.hpp"
 #include "display.hpp"
@@ -29,6 +30,180 @@
 
 #include <GL/gl.h>
 #include <GL/glext.h>
+
+
+namespace {
+#ifdef WIN32
+  static PFNGLCREATESHADERPROC crtGLCreateShader = (PFNGLCREATESHADERPROC) 0;
+  static PFNGLCREATEPROGRAMPROC crtGLCreateProgram = (PFNGLCREATEPROGRAMPROC) 0;
+  static PFNGLSHADERSOURCEPROC crtGLShaderSource = (PFNGLSHADERSOURCEPROC) 0;
+  static PFNGLATTACHSHADERPROC crtGLAttachShader = (PFNGLATTACHSHADERPROC) 0;
+  static PFNGLCOMPILESHADERPROC crtGLCompileShader = (PFNGLCOMPILESHADERPROC) 0;
+  static PFNGLGETSHADERIVPROC crtGLGetShaderiv = (PFNGLGETSHADERIVPROC) 0;
+  static PFNGLLINKPROGRAMPROC crtGLLinkProgram = (PFNGLLINKPROGRAMPROC) 0;
+  static PFNGLGETPROGRAMIVPROC crtGLGetProgramiv = (PFNGLGETPROGRAMIVPROC) 0;
+  static PFNGLDELETESHADERPROC crtGLDeleteShader = (PFNGLDELETESHADERPROC) 0;
+  static PFNGLDELETEPROGRAMPROC crtGLDeleteProgram = (PFNGLDELETEPROGRAMPROC) 0;
+  static PFNGLUSEPROGRAMPROC crtGLUseProgram = (PFNGLUSEPROGRAMPROC) 0;
+  static PFNGLGETUNIFORMLOCATIONPROC crtGLGetUniformLocation = (PFNGLGETUNIFORMLOCATIONPROC) 0;
+  static PFNGLUNIFORM1IPROC crtGLUniform1i = (PFNGLUNIFORM1IPROC) 0;
+  static PFNGLUNIFORM1FPROC crtGLUniform1f = (PFNGLUNIFORM1FPROC) 0;
+  static bool loadCRTFunctions()
+  {
+    {
+      PROC p = wglGetProcAddress("glCreateShader");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLCreateShader = reinterpret_cast<PFNGLCREATESHADERPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glCreateProgram");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLCreateProgram = reinterpret_cast<PFNGLCREATEPROGRAMPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glShaderSource");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLShaderSource = reinterpret_cast<PFNGLSHADERSOURCEPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glAttachShader");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLAttachShader = reinterpret_cast<PFNGLATTACHSHADERPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glCompileShader");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLCompileShader = reinterpret_cast<PFNGLCOMPILESHADERPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glGetShaderiv");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLGetShaderiv = reinterpret_cast<PFNGLGETSHADERIVPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glLinkProgram");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLLinkProgram = reinterpret_cast<PFNGLLINKPROGRAMPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glGetProgramiv");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLGetProgramiv = reinterpret_cast<PFNGLGETPROGRAMIVPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glDeleteShader");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLDeleteShader = reinterpret_cast<PFNGLDELETESHADERPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glDeleteProgram");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLDeleteProgram = reinterpret_cast<PFNGLDELETEPROGRAMPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glUseProgram");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLUseProgram = reinterpret_cast<PFNGLUSEPROGRAMPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glGetUniformLocation");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLGetUniformLocation = reinterpret_cast<PFNGLGETUNIFORMLOCATIONPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glUniform1i");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLUniform1i = reinterpret_cast<PFNGLUNIFORM1IPROC>(p);
+    }
+    {
+      PROC p = wglGetProcAddress("glUniform1f");
+      if (!p || reinterpret_cast<ptrdiff_t>(p) <= 3
+          || reinterpret_cast<ptrdiff_t>(p) == -1)
+        return false;
+      crtGLUniform1f = reinterpret_cast<PFNGLUNIFORM1FPROC>(p);
+    }
+    return true;
+  }
+#else
+#define crtGLCreateShader glCreateShader
+#define crtGLCreateProgram glCreateProgram
+#define crtGLShaderSource glShaderSource
+#define crtGLAttachShader glAttachShader
+#define crtGLCompileShader glCompileShader
+#define crtGLGetShaderiv glGetShaderiv
+#define crtGLLinkProgram glLinkProgram
+#define crtGLGetProgramiv glGetProgramiv
+#define crtGLDeleteShader glDeleteShader
+#define crtGLDeleteProgram glDeleteProgram
+#define crtGLUseProgram glUseProgram
+#define crtGLGetUniformLocation glGetUniformLocation
+#define crtGLUniform1i glUniform1i
+#define crtGLUniform1f glUniform1f
+  static bool loadCRTFunctions() { return true; }
+#endif
+  static const char *crtShaderSource =
+    "#version 110\n"
+    "uniform sampler2D image;\n"
+    "uniform float chromaStep, transition, softness, lineStrength, footprint, gammaInv;\n"
+    "vec3 sampleRGB(vec2 p) {\n"
+    "  float x = p.x * 1024.0 - 0.5;\n"
+    "  float lo = (floor(x) + 0.5) / 1024.0;\n"
+    "  float t = smoothstep(0.5 - transition, 0.5 + transition, fract(x));\n"
+    "  float y = mix((floor(p.y * 16.0) + 0.5) / 16.0, p.y, softness);\n"
+    "  return mix(texture2D(image, vec2(lo, y)).rgb,\n"
+    "             texture2D(image, vec2(lo + 1.0 / 1024.0, y)).rgb, t);\n"
+    "}\n"
+    "vec3 toYUV(vec3 c) {\n"
+    "  float y = dot(c, vec3(0.299, 0.587, 0.114));\n"
+    "  return vec3(y, (c.b - y) * 0.492, (c.r - y) * 0.877);\n"
+    "}\n"
+    "void main() {\n"
+    "  vec2 p = gl_TexCoord[0].xy;\n"
+    "  vec3 c = toYUV(sampleRGB(p));\n"
+    "  vec2 uv = c.yz * 0.4;\n"
+    "  uv += (toYUV(sampleRGB(p + vec2(chromaStep, 0.0))).yz\n"
+    "       + toYUV(sampleRGB(p - vec2(chromaStep, 0.0))).yz) * 0.24;\n"
+    "  uv += (toYUV(sampleRGB(p + vec2(2.0 * chromaStep, 0.0))).yz\n"
+    "       + toYUV(sampleRGB(p - vec2(2.0 * chromaStep, 0.0))).yz) * 0.06;\n"
+    "  vec3 rgb;\n"
+    "  rgb.r = c.x + uv.y / 0.877;\n"
+    "  rgb.b = c.x + uv.x / 0.492;\n"
+    "  rgb.g = (c.x - 0.299 * rgb.r - 0.114 * rgb.b) / 0.587;\n"
+    "  float aa = 0.0;\n"
+    "  if (footprint < 1.0)\n"
+    "    aa = sin(3.141592654 * footprint) / max(3.141592654 * footprint, 0.000001);\n"
+    "  float beam = 1.0 - lineStrength * 0.5\n"
+    "      - lineStrength * 0.5 * aa * cos(6.283185307 * (p.y * 16.0 - 1.0));\n"
+    "  gl_FragColor = vec4(pow(clamp(rgb, 0.0, 1.0), vec3(gammaInv)) * beam, 1.0);\n"
+    "}\n"
+    ;
+}
 
 void Ep128ImgConvGUI_Nick::drawLine(const uint8_t *buf, size_t nBytes)
 {
@@ -234,6 +409,7 @@ void Ep128ImgConvGUI_Nick::loadImage(const Ep128ImgConv::ImageData& imgData,
   // set display parameters depending on the machine (Enterprise or TVC)
   Ep128Emu::VideoDisplay::DisplayParameters dp;
   dp.displayQuality = (isTVC ? 4 : 3);
+  dp.bufferingMode = 1;
   dp.indexToRGBFunc = &Ep128::Nick::convertPixelToRGB;
   if (isTVC) {
     dp.blueGamma = 0.724542f;
@@ -259,17 +435,309 @@ Ep128ImgConvGUI_Display::Ep128ImgConvGUI_Display(Ep128ImgConvGUI& gui_,
                                                  const char *lbl,
                                                  bool isDoubleBuffered)
   : Ep128Emu::OpenGLDisplay(xx, yy, ww, hh, lbl, isDoubleBuffered),
-    gui(gui_)
+    gui(gui_),
+    panX(0.0), panY(0.0), dragX(0), dragY(0), dragging(false),
+    crtProgram(0), crtTexture(0), crtContext(0), crtFailed(false),
+    crtTimeoutActive(false), crtRefreshRate(60.0), crtNextRefresh(0.0),
+    crtField(0), crtHeldFrames(0), crtFieldDivisor(1), crtSavedInterval(-1),
+    crtSwapContext(0), crtMonitor(0), crtSwapSynchronized(false)
 {
 }
 
 Ep128ImgConvGUI_Display::~Ep128ImgConvGUI_Display()
 {
+  Fl::remove_timeout(&crtTimeout, this);
+  if (context() && context() == crtContext && (crtProgram || crtTexture)) {
+    make_current();
+    if (crtProgram) crtGLDeleteProgram(GLuint(crtProgram));
+    if (crtTexture) {
+      GLuint texture = GLuint(crtTexture);
+      glDeleteTextures(1, &texture);
+    }
+  }
+}
+
+void Ep128ImgConvGUI_Display::resetView()
+{
+  panX = panY = 0.0;
+  dragging = false;
+  crtTimer.reset();
+  redraw();
+}
+
+void Ep128ImgConvGUI_Display::getViewGeometry(
+    double& scale, double& left, double& top, double& width, double& height)
+{
+  bool converted = gui.previewEnabled && !gui.busyFlag && gui.imageData
+      && (gui.config.conversionType % 10) < 7;
+  width = double(converted ? gui.imageData->getPixelWidth() : gui.imageFileWidth);
+  height = double(converted ? gui.imageData->getPixelHeight() : gui.imageFileHeight);
+  if (converted && !gui.memoryPixelAspect) {
+    width = double((*gui.imageData)[8]) * 16.0;
+    int rows = int((*gui.imageData)[6]) | (int((*gui.imageData)[7]) << 8);
+    height = double(rows) * 2.0;
+  }
+  static const double zoomScale[6] = { 0.0, 1.0, 1.5, 2.0, 3.0, 4.0 };
+  scale = zoomScale[gui.previewZoom];
+  if (gui.previewZoom == 0) {
+    scale = double(w()) / width;
+    if (double(h()) / height < scale)
+      scale = double(h()) / height;
+    if (scale > 1.0)
+      scale = 1.0;
+  }
+  width *= scale;
+  height *= scale;
+  double limitX = (width > w() ? (width - w()) * 0.5 : 0.0);
+  double limitY = (height > h() ? (height - h()) * 0.5 : 0.0);
+  if (panX < -limitX) panX = -limitX;
+  if (panX > limitX) panX = limitX;
+  if (panY < -limitY) panY = -limitY;
+  if (panY > limitY) panY = limitY;
+  left = (double(w()) - width) * 0.5 + panX;
+  top = (double(h()) - height) * 0.5 + panY;
+}
+
+void Ep128ImgConvGUI_Display::setZoom(int level, int anchorX, int anchorY)
+{
+  if (gui.busyFlag || (gui.previewEnabled
+                      && (gui.config.conversionType % 10) >= 7))
+    return;
+  if (level < 0) level = 0;
+  if (level > 5) level = 5;
+  if (level == gui.previewZoom)
+    return;
+  bool pointerZoom = (anchorX >= 0 && anchorY >= 0);
+  double scale, left, top, width, height;
+  getViewGeometry(scale, left, top, width, height);
+  double scrollX = (left < 0.0 ? -left : 0.0);
+  double scrollY = (top < 0.0 ? -top : 0.0);
+  double sourceX = (double(anchorX) - left) / scale;
+  double sourceY = (double(anchorY) - top) / scale;
+  int parentX = anchorX + x(), parentY = anchorY + y();
+  gui.previewZoom = level;
+  gui.zoomValuator->value(level);
+  gui.layoutMainWindow();
+  panX = panY = 0.0;
+  getViewGeometry(scale, left, top, width, height);
+  if (level != 0) {
+    if (pointerZoom) {
+      // Preserve the image point under the pointer unless an edge clamps it.
+      panX = double(parentX - x()) - left - sourceX * scale;
+      panY = double(parentY - y()) - top - sourceY * scale;
+    }
+    else {
+      // The selector preserves scroll offsets measured from the image edges.
+      panX = (width > w() ? -scrollX - left : 0.0);
+      panY = (height > h() ? -scrollY - top : 0.0);
+    }
+  }
+  // An axis that fits centres itself and clears its retained offset.
+  getViewGeometry(scale, left, top, width, height);
+  redraw();
+}
+
+int Ep128ImgConvGUI_Display::handle(int event)
+{
+  bool enabled = !gui.busyFlag && (!gui.previewEnabled
+                                 || (gui.config.conversionType % 10) < 7);
+  if (event == FL_MOUSEWHEEL && enabled && Fl::event_dy() != 0) {
+    setZoom(gui.previewZoom + (Fl::event_dy() < 0 ? 1 : -1),
+            Fl::event_x_root() - x_root(), Fl::event_y_root() - y_root());
+    return 1;
+  }
+  if (event == FL_PUSH && enabled && gui.previewZoom != 0
+      && Fl::event_button() == FL_LEFT_MOUSE) {
+    dragging = true;
+    dragX = Fl::event_x_root(); dragY = Fl::event_y_root();
+    cursor(FL_CURSOR_HAND);
+    return 1;
+  }
+  if (event == FL_DRAG && dragging && enabled) {
+    panX += double(Fl::event_x_root() - dragX);
+    panY += double(Fl::event_y_root() - dragY);
+    dragX = Fl::event_x_root(); dragY = Fl::event_y_root();
+    double scale, left, top, width, height;
+    getViewGeometry(scale, left, top, width, height);
+    redraw();
+    return 1;
+  }
+  if (event == FL_RELEASE && dragging) {
+    dragging = false;
+    cursor(FL_CURSOR_DEFAULT);
+    return 1;
+  }
+  if (event == FL_LEAVE)
+    cursor(FL_CURSOR_DEFAULT);
+  return Ep128Emu::OpenGLDisplay::handle(event);
+}
+
+bool Ep128ImgConvGUI_Display::initializeCRT()
+{
+  if (crtContext != context()) {
+    // GL object names belong to their context; old context destruction frees them.
+    crtContext = context(); crtProgram = crtTexture = 0; crtFailed = false;
+  }
+  if (crtProgram)
+    return true;
+  if (crtFailed)
+    return false;
+  crtFailed = true;
+  if (!loadCRTFunctions())
+    return false;
+  GLuint shader = crtGLCreateShader(GL_FRAGMENT_SHADER);
+  GLuint program = crtGLCreateProgram();
+  if (!shader || !program) {
+    if (shader) crtGLDeleteShader(shader);
+    if (program) crtGLDeleteProgram(program);
+    return false;
+  }
+  crtGLShaderSource(shader, 1, &crtShaderSource, 0);
+  crtGLCompileShader(shader);
+  GLint status = GL_FALSE;
+  crtGLGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+  if (status) {
+    crtGLAttachShader(program, shader);
+    crtGLLinkProgram(program);
+    crtGLGetProgramiv(program, GL_LINK_STATUS, &status);
+  }
+  crtGLDeleteShader(shader);
+  if (!status) {
+    crtGLDeleteProgram(program);
+    return false;
+  }
+  GLint savedTexture = 0;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &savedTexture);
+  GLuint texture = 0;
+  glGenTextures(1, &texture);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1024, 16, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, 0);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D, GLuint(savedTexture));
+  crtProgram = program; crtTexture = texture; crtFailed = false;
+  return true;
+}
+
+int Ep128ImgConvGUI_Display::chooseFieldDivisor(double hz)
+{
+  if (!(hz >= 20.0 && hz <= 1000.0)) hz = 60.0;
+  int best = 1;
+  double error = std::fabs(hz - 50.0);
+  // Keep whole refreshes; equal errors prefer the faster field rate.
+  for (int n = 2; double(n) * 30.0 <= hz; n++) {
+    double e = std::fabs(hz / double(n) - 50.0);
+    if (e < error - 1.0e-9) { best = n; error = e; }
+  }
+  return best;
+}
+
+void Ep128ImgConvGUI_Display::configureCRTPresentation()
+{
+  void *monitor = 0;
+#ifdef WIN32
+  HWND window = WindowFromDC(wglGetCurrentDC());
+  monitor = (void *) MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+#endif
+  if (crtSwapContext != context()) {
+    crtSwapContext = context();
+    crtSavedInterval = swap_interval();
+    crtMonitor = 0;
+    crtMonitorTimer.reset(2.0);
+  }
+  if (monitor != crtMonitor || crtMonitorTimer.getRealTime() >= 1.0) {
+    double hz = 60.0;
+#ifdef WIN32
+    MONITORINFOEXA info;
+    std::memset(&info, 0, sizeof(info)); info.cbSize = sizeof(info);
+    DEVMODEA mode;
+    std::memset(&mode, 0, sizeof(mode)); mode.dmSize = sizeof(mode);
+    if (monitor && GetMonitorInfoA((HMONITOR) monitor, (MONITORINFO *) &info) &&
+        EnumDisplaySettingsExA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode, 0) &&
+        mode.dmDisplayFrequency >= 20 && mode.dmDisplayFrequency <= 1000)
+      hz = double(mode.dmDisplayFrequency);
+#endif
+    int divisor = chooseFieldDivisor(hz);
+    if (divisor != crtFieldDivisor || hz != crtRefreshRate) {
+      crtHeldFrames = 0; crtNextRefresh = 0.0;
+    }
+    crtRefreshRate = hz; crtFieldDivisor = divisor;
+    crtMonitor = monitor; crtMonitorTimer.reset();
+    // Multi-refresh swap intervals are unreliable on several GL drivers.
+    // Request interval 1, then hold field data for N completed presentations.
+    swap_interval(1);
+    crtSwapSynchronized = swap_interval() > 0;
+  }
+}
+
+void Ep128ImgConvGUI_Display::completeCRTPresentation()
+{
+  if (++crtHeldFrames >= crtFieldDivisor) {
+    crtHeldFrames = 0; crtField ^= 1;
+  }
+}
+
+void Ep128ImgConvGUI_Display::updateCRTTiming()
+{
+  bool animate = gui.useCRTPreview() && ((*gui.imageData)[5] & 0x10);
+  if (animate && !crtTimeoutActive) {
+    crtTimer.reset(); crtNextRefresh = 0.0;
+    crtField = crtHeldFrames = 0;
+    crtSwapContext = 0; crtSavedInterval = -1;
+    crtTimeoutActive = true;
+    Fl::add_timeout(0.001, &crtTimeout, this);
+  }
+  else if (!animate && crtTimeoutActive) {
+    Fl::remove_timeout(&crtTimeout, this); crtTimeoutActive = false;
+    if (context() && context() == crtSwapContext && crtSavedInterval >= 0) {
+      make_current(); swap_interval(crtSavedInterval);
+    }
+    crtSwapContext = 0; crtSwapSynchronized = false;
+    redraw();
+  }
+}
+
+void Ep128ImgConvGUI_Display::crtTimeout(void *opaque)
+{
+  Ep128ImgConvGUI_Display& self = *static_cast<Ep128ImgConvGUI_Display *>(opaque);
+  self.updateCRTTiming();
+  if (self.crtTimeoutActive)
+    self.redraw();
+}
+
+void Ep128ImgConvGUI_Display::flush()
+{
+  if (!shown() || !visible_r()) return;
+  updateCRTTiming();
+  bool animate = crtTimeoutActive;
+  if (animate) {
+    make_current(); configureCRTPresentation();
+  }
+  Fl_Gl_Window::flush();
+  if (animate && crtTimeoutActive && gui.useCRTPreview()) {
+    completeCRTPresentation();
+    Fl::remove_timeout(&crtTimeout, this);
+    // VSync supplies the wait; queue the next redraw without a second clock.
+    double delay = 0.0;
+    if (!crtSwapSynchronized) {
+      // Timed fallback only when swap control cannot confirm VSync.
+      double t = crtTimer.getRealTime(), period = 1.0 / crtRefreshRate;
+      crtNextRefresh += period;
+      if (crtNextRefresh < t || crtNextRefresh > t + period * 2.0)
+        crtNextRefresh = t + period;
+      delay = (crtNextRefresh - t > 0.001 ? crtNextRefresh - t : 0.001);
+    }
+    Fl::add_timeout(delay, &crtTimeout, this);
+  }
 }
 
 bool Ep128ImgConvGUI_Display::checkEvents()
 {
-  if (gui.previewEnabled && !gui.busyFlag) {
+  updateCRTTiming();
+  if (gui.previewEnabled && !gui.busyFlag && !gui.useBitmapPreview()) {
     double  t = gui.emulationTimer.getRealTime();
     gui.emulationTimer.reset();
     t = (t > 0.0 ? (t < 0.1 ? t : 0.1) : 0.0);
@@ -278,8 +746,8 @@ bool Ep128ImgConvGUI_Display::checkEvents()
       gui.nick->runOneSlot();
     return Ep128Emu::OpenGLDisplay::checkEvents();
   }
-  if (!textureID) {
-    // initialize texture on first call
+  if (!textureID || !context_valid()) {
+    // Rebuild inherited textures after an FLTK context replacement too.
     Ep128Emu::OpenGLDisplay::checkEvents();
   }
   if (gui.emulationTimer.getRealTime() >= 1.0) {
@@ -291,67 +759,160 @@ bool Ep128ImgConvGUI_Display::checkEvents()
 
 void Ep128ImgConvGUI_Display::draw()
 {
-  if (gui.previewEnabled && !gui.busyFlag) {
+  if (gui.previewEnabled && !gui.busyFlag && !gui.useBitmapPreview()) {
     Ep128Emu::OpenGLDisplay::draw();
     return;
   }
-  if (!textureID) {
-    // initialize texture on first call
+  if (!textureID || !context_valid()) {
+    // Rebuild inherited textures after an FLTK context replacement too.
     Ep128Emu::OpenGLDisplay::draw();
   }
-  glViewport(0, 0, GLsizei(this->w()), GLsizei(this->h()));
+  bool converted = gui.useBitmapPreview();
+  bool crtMode = gui.useCRTPreview();
+  if (crtMode && !initializeCRT()) {
+    gui.crtEnabled = false; gui.crtButton->value(0);
+    gui.statusDisplay->value("CRT preview requires working OpenGL 2.0 shaders.");
+    crtMode = false;
+  }
+  bool interlaced = converted && ((*gui.imageData)[5] & 0x10);
+  bool blendFields = interlaced && !gui.memoryPixelAspect && !crtMode;
+  int field = (interlaced && crtMode ? crtField : 0);
+  int width = converted ? gui.imageData->getPixelWidth() : gui.imageFileWidth;
+  int height = converted ? gui.imageData->getPixelHeight() : gui.imageFileHeight;
+  int rowStride = width;
+  if (interlaced && (crtMode || blendFields)) {
+    height /= 2;
+    rowStride *= 2;
+  }
+  const unsigned char *pixels = converted ? &gui.convertedPreviewData.front()
+                                         : gui.imageFileData;
+  double scale, x0, y0, destW, destH;
+  getViewGeometry(scale, x0, y0, destW, destH);
+  glPushAttrib(GL_ALL_ATTRIB_BITS);
+  glPushClientAttrib(GL_CLIENT_PIXEL_STORE_BIT);
+  GLint matrixMode;
+  glGetIntegerv(GL_MATRIX_MODE, &matrixMode);
+  double pixelRatioX = double(pixel_w()) / double(w());
+  double pixelRatioY = double(pixel_h()) / double(h());
+  glViewport(0, 0, GLsizei(pixel_w()), GLsizei(pixel_h()));
+  glMatrixMode(GL_PROJECTION);
   glPushMatrix();
-  glOrtho(0.0, 1.0, 1.0, 0.0, 0.0, 1.0);
-  GLuint  textureID_ = GLuint(textureID);
-  GLint   savedTextureID = 0;
+  glLoadIdentity();
+  glOrtho(0.0, double(w()), double(h()), 0.0, -1.0, 1.0);
+  glMatrixMode(GL_MODELVIEW);
+  glPushMatrix();
+  glLoadIdentity();
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  unsigned char red, green, blue;
+  Fl::get_color(Fl_Color(48), red, green, blue);
+  glClearColor(float(red) / 255.0f, float(green) / 255.0f,
+               float(blue) / 255.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
   glEnable(GL_TEXTURE_2D);
-  glGetIntegerv(GL_TEXTURE_BINDING_2D, &savedTextureID);
-  glBindTexture(GL_TEXTURE_2D, textureID_);
+  glBindTexture(GL_TEXTURE_2D, GLuint(crtMode ? crtTexture : textureID));
   glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, crtMode ? GL_LINEAR : GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, crtMode ? GL_LINEAR : GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-  glPixelTransferf(GL_RED_SCALE, GLfloat(1));
-  glPixelTransferf(GL_RED_BIAS, GLfloat(0));
-  glPixelTransferf(GL_GREEN_SCALE, GLfloat(1));
-  glPixelTransferf(GL_GREEN_BIAS, GLfloat(0));
-  glPixelTransferf(GL_BLUE_SCALE, GLfloat(1));
-  glPixelTransferf(GL_BLUE_BIAS, GLfloat(0));
-  glPixelTransferf(GL_ALPHA_SCALE, GLfloat(1));
-  glPixelTransferf(GL_ALPHA_BIAS, GLfloat(0));
-  glDisable(GL_BLEND);
-  for (size_t yc = 0; yc < 576; yc += 16) {
-    // load texture
-    for (size_t yoffs = 0; yoffs < 16; yoffs++) {
-      for (size_t xc = 0; xc < 872; xc++) {
-        unsigned char *p =
-            &(gui.imageFileData[(((yc + yoffs) * 872) + xc) * 3]);
-        uint32_t  tmp =
-            uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16)
-            | 0xFF000000U;
-        textureBuffer32[(yoffs * 872) + xc] = tmp;
-      }
-    }
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 872, 16,
-                    GL_RGBA, GL_UNSIGNED_INT_8_8_8_8_REV, textureSpace);
-    // update display
-    GLfloat ycf0 = GLfloat(double(int(yc)) / 576.0);
-    GLfloat ycf1 = GLfloat(double(int(yc + 16)) / 576.0);
-    glBegin(GL_QUADS);
-    glTexCoord2f(GLfloat(0.0), GLfloat(0.001 / 16.0));
-    glVertex2f(GLfloat(0.0), ycf0);
-    glTexCoord2f(GLfloat(872.0 / 1024.0), GLfloat(0.001 / 16.0));
-    glVertex2f(GLfloat(1.0), ycf0);
-    glTexCoord2f(GLfloat(872.0 / 1024.0), GLfloat(15.999 / 16.0));
-    glVertex2f(GLfloat(1.0), ycf1);
-    glTexCoord2f(GLfloat(0.0), GLfloat(15.999 / 16.0));
-    glVertex2f(GLfloat(0.0), ycf1);
-    glEnd();
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glPixelTransferf(GL_RED_SCALE, 1.0f);
+  glPixelTransferf(GL_GREEN_SCALE, 1.0f);
+  glPixelTransferf(GL_BLUE_SCALE, 1.0f);
+  glPixelTransferf(GL_ALPHA_SCALE, 1.0f);
+  glPixelTransferf(GL_RED_BIAS, 0.0f);
+  glPixelTransferf(GL_GREEN_BIAS, 0.0f);
+  glPixelTransferf(GL_BLUE_BIAS, 0.0f);
+  glPixelTransferf(GL_ALPHA_BIAS, 0.0f);
+  GLint savedProgram = 0;
+  if (crtMode) {
+    glGetIntegerv(GL_CURRENT_PROGRAM, &savedProgram);
+    crtGLUseProgram(GLuint(crtProgram));
+    crtGLUniform1i(crtGLGetUniformLocation(GLuint(crtProgram), "image"), 0);
+    double ratio = double(width) / double((*gui.imageData)[8] * 16);
+    crtGLUniform1f(crtGLGetUniformLocation(GLuint(crtProgram), "chromaStep"),
+                    float(gui.crtChroma * ratio / 1024.0));
+    crtGLUniform1f(crtGLGetUniformLocation(GLuint(crtProgram), "transition"),
+                    float(gui.crtSoftness * ratio * 0.6 + 0.00001));
+    crtGLUniform1f(crtGLGetUniformLocation(GLuint(crtProgram), "softness"), float(gui.crtSoftness));
+    crtGLUniform1f(crtGLGetUniformLocation(GLuint(crtProgram), "lineStrength"), float(gui.crtLineStrength));
+    crtGLUniform1f(crtGLGetUniformLocation(GLuint(crtProgram), "footprint"), float(double(height) / (destH * pixelRatioY)));
+    crtGLUniform1f(crtGLGetUniformLocation(GLuint(crtProgram), "gammaInv"), float(1.0 / gui.crtGamma));
+    int clipLeft = int(std::floor(x0 > 0.0 ? x0 : 0.0));
+    int clipRight = int(std::ceil(x0 + destW < w() ? x0 + destW : w()));
+    int clipBottom = int(std::floor(h() - y0 - destH > 0.0 ? h() - y0 - destH : 0.0));
+    int clipTop = int(std::ceil(h() - y0 < h() ? h() - y0 : h()));
+    glEnable(GL_SCISSOR_TEST);
+    int px0 = int(std::floor(clipLeft * pixelRatioX));
+    int py0 = int(std::floor(clipBottom * pixelRatioY));
+    int px1 = int(std::ceil(clipRight * pixelRatioX));
+    int py1 = int(std::ceil(clipTop * pixelRatioY));
+    glScissor(px0, py0, px1 - px0, py1 - py0);
   }
-  // clean up
-  glBindTexture(GL_TEXTURE_2D, GLuint(savedTextureID));
+  int stepX = crtMode ? 1008 : 1024;
+  int stepY = crtMode ? 14 : 16;
+  // A field texel spans two display rows. At 0.5 line separation, beam
+  // centres are 2*k + parity + 0.5; smaller offsets converge symmetrically.
+  double fieldOffset = (crtMode && interlaced
+      ? (double(field) - 0.5) * scale * 2.0 * gui.crtInterlaceOffset : 0.0);
+  for (int yc = 0; yc < height; yc += stepY) {
+    int tileH = (height - yc < stepY ? height - yc : stepY);
+    for (int xc = 0; xc < width; xc += stepX) {
+      int tileW = (width - xc < stepX ? width - xc : stepX);
+      double left = x0 + double(xc) * destW / double(width);
+      double right = x0 + double(xc + tileW) * destW / double(width);
+      double top = y0 + double(yc) * destH / double(height) + fieldOffset;
+      double bottom = y0 + double(yc + tileH) * destH / double(height) + fieldOffset;
+      if (right <= 0.0 || left >= w() || bottom <= 0.0 || top >= h())
+        continue;
+      int uploadW = tileW + (crtMode ? 16 : 0);
+      int uploadH = tileH + (crtMode ? 2 : 0);
+      for (int y = 0; y < uploadH; y++) {
+        int sy = yc + y - (crtMode ? 1 : 0);
+        if (sy < 0) sy = 0;
+        if (sy >= height) sy = height - 1;
+        for (int x = 0; x < uploadW; x++) {
+          int sx = xc + x - (crtMode ? 8 : 0);
+          if (sx < 0) sx = 0;
+          if (sx >= width) sx = width - 1;
+          // Field data is fetched from its own fixed even/odd row positions.
+          const unsigned char *p = pixels
+              + (size_t(sy) * size_t(rowStride) + size_t(sx)
+                 + size_t(crtMode && interlaced ? field * width : 0)) * 3;
+          uint32_t red = p[0], green = p[1], blue = p[2];
+          if (blendFields) {
+            red = (red + p[width * 3] + 1) >> 1;
+            green = (green + p[width * 3 + 1] + 1) >> 1;
+            blue = (blue + p[width * 3 + 2] + 1) >> 1;
+          }
+          textureBuffer32[y * uploadW + x] = red | (green << 8)
+              | (blue << 16) | 0xFF000000U;
+        }
+      }
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, uploadW, uploadH,
+                     GL_RGBA, GL_UNSIGNED_INT_8_8_8_8_REV, textureSpace);
+      double tx0 = (crtMode ? 8.0 / 1024.0 : 0.0);
+      double ty0 = (crtMode ? 1.0 / 16.0 : 0.0);
+      double tx1 = double(tileW + (crtMode ? 8 : 0)) / 1024.0;
+      double ty1 = double(tileH + (crtMode ? 1 : 0)) / 16.0;
+      glBegin(GL_QUADS);
+      glTexCoord2d(tx0, ty0); glVertex2d(left, top);
+      glTexCoord2d(tx1, ty0); glVertex2d(right, top);
+      glTexCoord2d(tx1, ty1); glVertex2d(right, bottom);
+      glTexCoord2d(tx0, ty1); glVertex2d(left, bottom);
+      glEnd();
+    }
+  }
+  if (crtMode)
+    crtGLUseProgram(GLuint(savedProgram));
   glPopMatrix();
+  glMatrixMode(GL_PROJECTION);
+  glPopMatrix();
+  glMatrixMode(GLenum(matrixMode));
+  glPopClientAttrib();
+  glPopAttrib();
   glFlush();
 }
-

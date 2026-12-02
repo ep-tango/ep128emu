@@ -207,8 +207,8 @@ namespace ZX128 {
    public:
     ZX128VM(Ep128Emu::VideoDisplay&, Ep128Emu::AudioOutput&);
     virtual ~ZX128VM();
-    // EF07C internal opt-in. No GUI/config state or automatic ROM sourcing.
-    // Caller must own/verify firmware and select a disposable test disk.
+
+
     bool installSpeccyDOSFirmware(const std::vector<uint8_t>& image,
                                  bool alreadyDecoded = false);
     void removeSpeccyDOS();
@@ -226,6 +226,11 @@ namespace ZX128 {
      * Reset emulated machine; if 'isColdReset' is true, RAM is cleared.
      */
     virtual void reset(bool isColdReset = false);
+    // Host action, called while the VM is exclusively owned by the caller.
+    // Returns false if an NMI is pending or a demo is active.
+    bool requestNMI();
+    // Press the installed disk peripheral Magic/NMI switch.
+    bool requestDiskMagic();
     /*!
      * Delete all ROM segments, and resize RAM to 'memSize' kilobytes;
      * implies calling reset(true).
@@ -249,7 +254,7 @@ namespace ZX128 {
      * individual status values).
      */
     virtual void getVMStatus(VirtualMachine::VMStatus& vmStatus_);
-    // C10: Spectrum expansion floppy LEDs share the existing A-D GUI display.
+
     virtual uint32_t getFloppyDriveLEDState();
     /*!
      * Create video capture object with the specified frame rate (24 to 60)

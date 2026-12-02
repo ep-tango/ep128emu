@@ -40,8 +40,19 @@ void Ep128ImgConvGUI::init_()
   imageFileData = (unsigned char *) 0;
   browseFileWindow = (Fl_File_Chooser *) 0;
   imageData = (Ep128ImgConv::ImageData *) 0;
+  fullImagePreview = false;
+  memoryPixelAspect = false;
+  previewZoom = 0;
+  crtEnabled = false;
+  crtLineStrength = 0.22;
+  crtChroma = 1.0;
+  crtSoftness = 0.5;
+  crtGamma = 1.0;
+  crtInterlaceOffset = 0.25;
+  imageFileWidth = 872;
+  imageFileHeight = 576;
   try {
-    display = new Ep128ImgConvGUI_Display(*this, 4, 35, 872, 576, "", false);
+    display = new Ep128ImgConvGUI_Display(*this, 4, 35, 872, 576, "", true);
     videoMemory = new Ep128::Memory();
     nick = new Ep128ImgConvGUI_Nick(*display, *videoMemory);
     emulatorWindow = display;
@@ -70,6 +81,17 @@ void Ep128ImgConvGUI::init_()
     guiConfig.createKey("imageFileDirectory", imageFileDirectory);
     guiConfig.createKey("configDirectory", configDirectory);
     guiConfig.createKey("outputFileDirectory", outputFileDirectory);
+    guiConfig.createKey("crtEnabled", crtEnabled);
+    guiConfig.createKey("crtLineStrength", crtLineStrength);
+    guiConfig["crtLineStrength"].setRange(0.0, 1.0);
+    guiConfig.createKey("crtChroma", crtChroma);
+    guiConfig["crtChroma"].setRange(0.0, 2.0);
+    guiConfig.createKey("crtSoftness", crtSoftness);
+    guiConfig["crtSoftness"].setRange(0.0, 1.0);
+    guiConfig.createKey("crtGamma", crtGamma);
+    guiConfig["crtGamma"].setRange(0.5, 2.5);
+    guiConfig.createKey("crtInterlaceOffset", crtInterlaceOffset);
+    guiConfig["crtInterlaceOffset"].setRange(0.0, 0.5);
     emulationTimer.reset();
     Fl::add_check(&fltkCheckCallback, (void *) this);
   }
@@ -196,6 +218,9 @@ void Ep128ImgConvGUI::applyConfigurationChanges()
   if (busyFlag || !(fileChangedFlag || config.configChangeFlag))
     return;
   try {
+    fullImagePreview = false;
+    convertedPreviewData.clear();
+    resetPreviewView();
     if (imageData) {
       delete imageData;
       imageData = (Ep128ImgConv::ImageData *) 0;
@@ -216,7 +241,16 @@ void Ep128ImgConvGUI::applyConfigurationChanges()
       imageData = imgData;
       fileChangedFlag = false;
       fileNotSavedFlag = true;
-      nick->loadImage(*imgData, ((config.conversionType % 10) >= 7));
+      int rows = int((*imgData)[6]) | (int((*imgData)[7]) << 8);
+      fullImagePreview = ((config.conversionType % 10) < 7 &&
+                          (rows > 288 || (*imgData)[8] > 46));
+      if ((config.conversionType % 10) < 7) {
+        updateConvertedPreview();
+        nick->reset();
+        emulatorWindow->redraw();
+      }
+      else
+        nick->loadImage(*imgData, true);
     }
     else {
       progressPercentageCallback((void *) this, 0);
@@ -234,6 +268,131 @@ void Ep128ImgConvGUI::applyConfigurationChanges()
     fileNotSavedFlag = false;
     nick->reset();
     errorMessage(e.what());
+  }
+}
+
+// Retain native samples so resizing never scales an already reduced preview.
+void Ep128ImgConvGUI::updateConvertedPreview()
+{
+  convertedPreviewData.clear();
+  if (!imageData)
+    return;
+  int width = imageData->getPixelWidth();
+  int height = imageData->getPixelHeight();
+  convertedPreviewData.resize(size_t(width) * size_t(height) * 3);
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++) {
+      int red, green, blue;
+      Ep128ImgConv::convertEPColorToRGB(imageData->getPixelColor(x, y),
+                                       red, green, blue);
+      size_t offset = (size_t(y) * size_t(width) + size_t(x)) * 3;
+      convertedPreviewData[offset] = (unsigned char) ((red * 255 + 3) / 7);
+      convertedPreviewData[offset + 1] = (unsigned char) ((green * 255 + 3) / 7);
+      convertedPreviewData[offset + 2] = (unsigned char) ((blue * 255 + 1) / 3);
+    }
+  }
+}
+
+bool Ep128ImgConvGUI::useBitmapPreview() const
+{
+  return previewEnabled && !busyFlag && imageData
+      && !convertedPreviewData.empty() && (config.conversionType % 10) < 7;
+}
+
+bool Ep128ImgConvGUI::useCRTPreview() const
+{
+  return useBitmapPreview() && !memoryPixelAspect && crtEnabled;
+}
+
+void Ep128ImgConvGUI::updateCRTControls()
+{
+  crtButton->value(crtEnabled ? 1 : 0);
+  crtLineStrengthValuator->value(crtLineStrength);
+  crtChromaValuator->value(crtChroma);
+  crtSoftnessValuator->value(crtSoftness);
+  crtGammaValuator->value(crtGamma);
+  crtInterlaceOffsetValuator->value(crtInterlaceOffset);
+}
+
+void Ep128ImgConvGUI::setPreviewZoom(int level)
+{
+  display->setZoom(level);
+}
+
+void Ep128ImgConvGUI::resetPreviewView()
+{
+  display->resetView();
+}
+
+bool Ep128ImgConvGUI::canSaveImage() const
+{
+  return !busyFlag && imageData && !imageFileName.empty()
+      && !fileChangedFlag && !config.configChangeFlag;
+}
+
+void Ep128ImgConvGUI::updateSaveButtons()
+{
+  if (canSaveImage()) {
+    saveImageButton->activate();
+    if ((config.conversionType % 10) < 7)
+      savePNGButton->activate();
+    else
+      savePNGButton->deactivate();
+  }
+  else {
+    saveImageButton->deactivate();
+    savePNGButton->deactivate();
+  }
+}
+
+void Ep128ImgConvGUI::layoutMainWindow()
+{
+  updateSaveButtons();
+  int width = mainWindow->w();
+  openImageButton->resize(5, 5, 100, 25);
+  saveImageButton->resize(115, 5, 100, 25);
+  savePNGButton->resize(225, 5, 90, 25);
+  optionsButton->resize(340, 5, 80, 25);
+  previewButton->resize(440, 5, 80, 25);
+  aspectButton->resize(530, 5, 80, 25);
+  zoomValuator->resize(620, 5, 90, 25);
+  crtButton->resize(720, 5, 55, 25);
+  if (useBitmapPreview() && !memoryPixelAspect && display->crtSupported())
+    crtButton->activate();
+  else
+    crtButton->deactivate();
+  if (!busyFlag && (!previewEnabled || (config.conversionType % 10) < 7))
+    zoomValuator->activate();
+  else
+    zoomValuator->deactivate();
+  if (previewEnabled && !busyFlag && imageData
+      && (config.conversionType % 10) < 7)
+    aspectButton->activate();
+  else
+    aspectButton->deactivate();
+  statusDisplay->resize(4, mainWindow->h() - 29, width - 8, 25);
+  progressDisplay->resize(4, mainWindow->h() - 35, width - 8, 5);
+  stopButton->resize(width - 160, 5, 60, 25);
+  aboutButton->resize(width - 70, 5, 65, 25);
+  int viewW = width - 8;
+  int viewH = mainWindow->h() - 73;
+  int areaW = viewW, areaH = viewH;
+  if (previewEnabled && !busyFlag && !useBitmapPreview()) {
+    // Keep the emulated NICK display at its native size or smaller.
+    double scale = double(viewW) / 872.0;
+    if (double(viewH) / 576.0 < scale)
+      scale = double(viewH) / 576.0;
+    if (scale > 1.0)
+      scale = 1.0;
+    viewW = int(872.0 * scale + 0.5);
+    viewH = int(576.0 * scale + 0.5);
+  }
+  int x = 4 + (areaW - viewW) / 2;
+  int y = 35 + (areaH - viewH) / 2;
+  if (emulatorWindow->x() != x || emulatorWindow->y() != y
+      || emulatorWindow->w() != viewW || emulatorWindow->h() != viewH) {
+    emulatorWindow->resize(x, y, viewW, viewH);
+    mainWindow->redraw();
   }
 }
 
@@ -324,6 +483,7 @@ void Ep128ImgConvGUI::updateConfigWindow()
     borderColorValuator->value(double(config.borderColor));
     setWidgetColors(borderColorDisplay, borderColorTVCDisplay,
                     config.borderColor);
+    updateSaveButtons();
     outputFormatValuator->value(outputFormat);
     if ((outputFormat >= 2 && outputFormat <= 5) ||
         (outputFormat >= 13 && outputFormat <= 16)) {
@@ -412,8 +572,22 @@ void Ep128ImgConvGUI::updateImageDisplay()
   try {
     if (imageFileName.length() < 1)
       return;
+    resetPreviewView();
     Ep128ImgConv::YUVImageConverter imgConv;
-    imgConv.setImageSize(872, 576);
+    Fl_Shared_Image *source = Fl_Shared_Image::get(imageFileName.c_str());
+    if (!source)
+      throw Ep128Emu::Exception("Error loading image file");
+    int width = source->w(), height = source->h();
+    source->release();
+    if (width < 1 || height < 1 || width > 8192 || height > 8192)
+      throw Ep128Emu::Exception("Invalid input image size");
+    unsigned char *pixels = new unsigned char[size_t(width) * size_t(height) * 3];
+    std::memset(pixels, 0, size_t(width) * size_t(height) * 3);
+    delete[] imageFileData;
+    imageFileData = pixels;
+    imageFileWidth = width;
+    imageFileHeight = height;
+    imgConv.setImageSize(width, height);
     imgConv.setPixelAspectRatio(1.0f);
     unsigned char r = 0x00;
     unsigned char g = 0x00;
@@ -466,10 +640,11 @@ static const char *outputFormatTable[17 * 3] = {
   ".kep", "TVC KEP files (*.kep)", "Save TVC KEP file"
 };
 
-void Ep128ImgConvGUI::saveImageFile()
+void Ep128ImgConvGUI::saveImageFile(bool savePNG)
 {
+  if (!canSaveImage() || (savePNG && (config.conversionType % 10) >= 7))
+    return;
   if (!busyFlag) {
-    applyConfigurationChanges();
     if (!imageData) {
       fileNotSavedFlag = false;
       return;
@@ -492,16 +667,22 @@ void Ep128ImgConvGUI::saveImageFile()
       int     outputFormat = config.outputFormat;
       if (!(outputFormat >= 0 && outputFormat <= 16))
         outputFormat = 10;              // default to raw image data
-      outFileName += outputFormatTable[outputFormat * 3];
+      outFileName += (savePNG ? "_ep.png" : outputFormatTable[outputFormat * 3]);
       if (!browseFile(outFileName, outputFileDirectory,
-                      outputFormatTable[outputFormat * 3 + 1],
+                      (savePNG ? "Indexed PNG images (*.png)"
+                               : outputFormatTable[outputFormat * 3 + 1]),
                       Fl_File_Chooser::CREATE,
-                      outputFormatTable[outputFormat * 3 + 2])) {
+                      (savePNG ? "Save indexed Enterprise PNG"
+                               : outputFormatTable[outputFormat * 3 + 2]))) {
         outFileName = "";
       }
+      if (!canSaveImage())
+        return;
       if (outFileName != "") {
         setBusyFlag(true);
-        if (Ep128ImgConv::writeConvertedImageFile(
+        if (savePNG ? Ep128ImgConv::writeEPImageAsPNG(
+                          outFileName.c_str(), *imageData)
+                    : Ep128ImgConv::writeConvertedImageFile(
                 outFileName.c_str(), *imageData, config.getOutputFormat(),
                 config.noCompress, &progressMessageCallback,
                 &progressPercentageCallback, (void *) this)) {
@@ -528,22 +709,22 @@ void Ep128ImgConvGUI::setBusyFlag(bool newState)
     stopFlag = false;
     if (busyFlag) {
       openImageButton->deactivate();
-      saveImageButton->deactivate();
       stopButton->activate();
     }
     else {
       openImageButton->activate();
-      saveImageButton->activate();
       stopButton->deactivate();
     }
     emulatorWindow->redraw();
   }
+  updateSaveButtons();
 }
 
 void Ep128ImgConvGUI::fltkCheckCallback(void *userData)
 {
   Ep128ImgConvGUI&  this_ = *(reinterpret_cast<Ep128ImgConvGUI *>(userData));
   try {
+    this_.layoutMainWindow();
     if (this_.display->checkEvents())
       this_.emulatorWindow->redraw();
   }
@@ -554,12 +735,9 @@ void Ep128ImgConvGUI::fltkCheckCallback(void *userData)
 void Ep128ImgConvGUI::progressMessageCallback(void *userData, const char *msg)
 {
   Ep128ImgConvGUI&  this_ = *(reinterpret_cast<Ep128ImgConvGUI *>(userData));
-  if (msg == (char *) 0 || msg[0] == '\0') {
+  if (!msg)
     msg = "";
-    this_.progressDisplay->label(msg);
-  }
-  else
-    this_.progressDisplay->copy_label(msg);
+  this_.statusDisplay->value(msg);
   if (msg[0] == '\0')
     this_.progressDisplay->value(0.0f);
 }
@@ -584,7 +762,7 @@ void Ep128ImgConvGUI::pixelStoreCallback(void *userData, int xc, int yc,
   int     ri = int(r * 255.0f + 0.5f);
   int     gi = int(g * 255.0f + 0.5f);
   int     bi = int(b * 255.0f + 0.5f);
-  int     offs = ((yc * 872) + xc) * 3;
+  size_t  offs = (size_t(yc) * size_t(this_.imageFileWidth) + size_t(xc)) * 3;
   this_.imageFileData[offs] = (unsigned char) ri;
   this_.imageFileData[offs + 1] = (unsigned char) gi;
   this_.imageFileData[offs + 2] = (unsigned char) bi;
@@ -626,8 +804,9 @@ void Ep128ImgConvGUI::run()
   }
   catch (...) {
   }
+  updateCRTControls();
   nick->reset();
-  emulatorWindow->resize(4, 35, 872, 576);
+  layoutMainWindow();
   mainWindow->show();
   emulatorWindow->show();
   do {

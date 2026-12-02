@@ -270,6 +270,8 @@ namespace Ep128Emu {
     size_t    leaderSampleCnt;
     size_t    chunkBytesRemaining;
     size_t    chunkCnt;
+    uint32_t  chunkArray[128];   // EPTE/TAPir offsets relative to 512-byte header
+    size_t    chunkCount;        // TAPir has a bounded index of parsed blocks
    public:
     /*!
      * Open EPTE format tape file 'fileName' read-only.

@@ -68,9 +68,9 @@ namespace Ep128EmuWinTrial {
     return s;
   }
 
-  // Migrate missing files ONLY from obsolete T001/T002/T003 trial install
-  // roots to the actual executable directory. Do not rewrite existing
-  // paths, user-owned custom locations, or paths containing "..".
+  // Migrate only missing paths from known obsolete installation roots.
+  // Preserve existing paths, custom locations and paths containing "..".
+
   inline std::string relocateMissing(const std::string& oldPath,
                                       const std::string& currentRoot,
                                       bool isDirectory = false) {
@@ -88,9 +88,9 @@ namespace Ep128EmuWinTrial {
     if (slash == std::string::npos)
       return oldPath;
     std::string oldTrial = oldNorm.substr(first, slash - first);
-    // The pre-0.24 fixed Windows x64 installation lived at
-    // ep128emu-2.0.12-trial. This is an exact historical root name,
-    // not an invitation to rebase arbitrary user-specified ROM locations.
+    // Restrict migration to known obsolete installation root names.
+
+
     if (oldTrial != "t001" && oldTrial != "t002" &&
         oldTrial != "t003" && oldTrial != "trial")
       return oldPath;

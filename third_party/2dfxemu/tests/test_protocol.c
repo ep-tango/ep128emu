@@ -94,6 +94,14 @@ int main(void){for(unsigned profile=0;profile<2;profile++){
  conversions(d);zx_matches(d);retained(d);pointer(d);transactions_saved(d);send_command(d,0x8f,NULL,0);
  uint8_t header[]={0,0,0,1,0};send_command(d,0x80,header,5);send_command(d,0x40,NULL,0);twodfx_emu_write_f9(d,77);CHECK(twodfx_emu_resource_byte(d,0)==77);
  send_command(d,0x80,header,2);send_command(d,0x8f,NULL,0);CHECK(twodfx_emu_resource_byte(d,0)==0);
- for(unsigned i=0;i<4;i++){uint8_t line[]={0,(uint8_t)(60+i)};send_command(d,0x54+i,line,2);twodfx_emu_hsync(d,60+i);}CHECK(twodfx_emu_irq_asserted(d));CHECK((twodfx_emu_read_f8(d)&30)==0);send_command(d,0x58,NULL,0);CHECK(!twodfx_emu_irq_asserted(d));
+ for(unsigned i=0;i<4;i++){uint8_t line[]={0,(uint8_t)(60+i)};send_command(d,0x54+i,line,2);twodfx_emu_hsync(d,60+i);}CHECK(twodfx_emu_irq_asserted(d));CHECK((twodfx_emu_read_f8(d)&30)==0);
+ /* Official FW 1.1.4 handbook, printed pp.33/108: SET_RASTER_INT
+    changes the comparator but does NOT acknowledge its sticky interrupt. */
+ const uint8_t reprogram[]={0,88},disable[]={0,0};
+ send_command(d,0x54,reprogram,2);
+ CHECK(twodfx_emu_irq_asserted(d) && (twodfx_emu_read_f8(d)&0x02)==0);
+ send_command(d,0x54,disable,2);
+ CHECK(twodfx_emu_irq_asserted(d) && (twodfx_emu_read_f8(d)&0x02)==0);
+ send_command(d,0x58,NULL,0);CHECK(!twodfx_emu_irq_asserted(d));
  send_command(d,0x8e,NULL,0);twodfx_emu_vsync(d);uint32_t page=frame_hash(d);send_command(d,0x8f,NULL,0);twodfx_emu_vsync(d);CHECK(frame_hash(d)==page);twodfx_emu_destroy(d);
  }puts("PASS: conversions, uploads, ZX1, parser, reset, slots, cadence, 3D packets, cursor, snapshots and IRQ");return 0;}
